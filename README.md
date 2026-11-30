@@ -211,7 +211,7 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 `branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
 
-メインレポートと枝長比較の遺伝子一覧では、概要の下に遺伝子表を20件ずつ表示します。遺伝子名、ORF ID、注釈で全件を検索でき、「前へ」「次へ」またはページ番号で移動できます。
+メインレポートと枝長比較の遺伝子一覧では、**Rows per page** から10・20・50・100・1,000件を選べます。初期表示は20件です。遺伝子名、ORF ID、注釈で全件を検索でき、**Previous**、**Next**、ページ番号で移動できます。
 
 両方の一覧で **Prediction** からHGT・Orthologous・Unknownを選んで絞り込めます。列見出しを押すと、絞り込んだ全行をその列で並べ替えます。同じ見出しをもう一度押すと順序を反転します。枝長比較の一覧には作図できた遺伝子が含まれ、判定は元のORFスコア表の `inheritance_call` を使います。
 
@@ -241,7 +241,9 @@ trees/
 
 横軸は宿主樹、縦軸は遺伝子樹のパトリスティック距離です。両方の樹にある共通の末端を使い、クエリから各参照までの枝長を足します。宿主樹を共通化する場合は `--host-tree` を指定します。以前の解析で用いた `full.host.nwk` と `full.fasttree.nwk` も読み込めます。
 
-`tips.tsv` は `tip_id`、`genome_id`、`gtdb_taxonomy`、`role`、`bitscore` のタブ区切り表です。必須列は `tip_id` です。`role` の `query` でクエリを指定できます。すべての樹で同じクエリ末端名を使う場合は `--query-tip` でも指定できます。以前の `a`、`genome`、`taxonomy`、`subject`、`bits` 形式にも対応し、`subject` がORF IDと一致する行をクエリとして扱います。分類表を外部に置く場合は、`--taxonomy` で `genome_id` に対応するGTDB分類を補えます。
+**Y-axis** の **BLASTP p-distance** は、元のBLASTPまたはDIAMOND blastpのアラインメントから `(100 − pident) / 100` を表示します。多重置換の補正を行わない距離です。アミノ酸一致率の値がある参照を使い、近似線は選択した距離で計算します。図と点のデータはその表示で保存できます。
+
+`tips.tsv` は `tip_id`、`genome_id`、`gtdb_taxonomy`、`role`、`bitscore`、`pident` のタブ区切り表です。必須列は `tip_id` です。`role` の `query` でクエリを指定できます。すべての樹で同じクエリ末端名を使う場合は `--query-tip` でも指定できます。以前の `a`、`genome`、`taxonomy`、`subject`、`bits`、`identity` 形式にも対応し、`subject` がORF IDと一致する行をクエリとして扱います。分類表を外部に置く場合は、`--taxonomy` で `genome_id` に対応するGTDB分類を補えます。
 
 保存済みの樹だけで可視化することもできます。
 

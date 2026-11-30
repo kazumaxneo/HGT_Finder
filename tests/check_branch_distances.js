@@ -28,6 +28,19 @@ assert.equal(ungrouped.groups.size, 1);
 assert.match(svgFor(ungrouped).svg, /stroke-dasharray="6 4"/);
 assert.doesNotMatch(svgFor(modelFor(entry, 'genus', ranks, 'A', 'ratio', '*', 0, false)).svg, /NaN|Infinity/);
 
+const identities = {A: 96.5, B: 90, C: 85, D: 80};
+const withIdentity = {...entry, points: entry.points.map(p => ({...p, pident: identities[p.tip]}))};
+const blastp = modelFor(withIdentity, 'genus', ranks, 'A', 'blastp', '*', 0, true);
+assert.equal(blastp.points.find(p => p.isFocus).shown, .035);
+assert.equal(blastp.points.find(p => p.isQuery).blastp_distance, 0);
+assert.equal(blastp.fit.slope, .5);
+assert.match(svgFor(blastp).svg, /BLASTP p-distance \(1 − identity\)/);
+assert.match(pointsTsv(blastp.points, 'blastp'), /96\.5\t0\.035\tblastp\t0\.035/);
+const partial = modelFor({...withIdentity, points: withIdentity.points.map(p => p.tip === 'B' ? {...p, pident: null} : p)},
+  'genus', ranks, 'A', 'blastp', '*', 0, true);
+assert.equal(partial.fit, null);
+assert.ok(!partial.points.some(p => p.tip === 'B'));
+
 const tree = {...entry, tree_layout: {height: 150, scale: null, unplotted_tips: {}, nodes: [
   {x: 25, y: 46, children: [1, 2]},
   {x: 100, y: 24, tip: 'Q'},

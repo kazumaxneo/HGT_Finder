@@ -25,11 +25,11 @@ svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-
 <body><main>
 <h1>Branch-length comparison</h1>
 /* NAV */
-<p class="hint">Compare the distance from the query to each reference in the host and gene trees.</p>
+<p class="hint">Compare host-tree distances with gene-tree or BLASTP distances from the query.</p>
 <div class="controls">
   <label>Gene<select id="gene"></select></label>
   <label>Color by<select id="rank"></select></label>
-  <label>Y-axis<select id="metric"><option value="gene">Gene-tree distance</option><option value="residual">Residual (observed − fitted)</option><option value="ratio">Ratio (observed ÷ fitted)</option></select></label>
+  <label>Y-axis<select id="metric"><option value="gene">Gene-tree distance</option><option value="blastp">BLASTP p-distance</option><option value="residual">Gene-tree residual (observed − fitted)</option><option value="ratio">Gene-tree ratio (observed ÷ fitted)</option></select></label>
 </div>
 <div class="controls">
   <label>Highlight reference<select id="focus"></select></label>
@@ -38,6 +38,7 @@ svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-
   <label class="check"><input id="fit" type="checkbox" checked>Fitted line</label>
 </div>
 <p id="stats" aria-live="polite"></p>
+<p id="distance-key" class="hint" hidden>BLASTP p-distance is the fraction of nonidentical positions in the saved protein alignment, without a substitution correction.</p>
 <p id="details" aria-live="polite"></p>
 <div id="plot" class="plot"></div>
 <div class="links"><a id="gene-tree" hidden>Open gene tree separately</a><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>

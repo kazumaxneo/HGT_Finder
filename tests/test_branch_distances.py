@@ -18,13 +18,14 @@ class BranchDistanceTests(unittest.TestCase):
         (folder / "host.nwk").write_text(host)
         (folder / "gene.nwk").write_text(gene)
         with (folder / "tips.tsv").open("w", encoding="utf-8") as table:
-            table.write("tip_id\trole\tgtdb_taxonomy\tbitscore\n")
+            table.write("tip_id\trole\tgtdb_taxonomy\tbitscore\tidentity\n")
             for tip, genus, score in [("Q", "Host", 0), ("A", "Host" if scored else "Far", 410),
                                       ("B", "Host" if scored else "Extra", 320), ("C", "Far", 320),
                                       ("D", "", 990), ("H", "Far", 999), ("G", "Far", 300)]:
                 role = "query" if tip == "Q" else ""
                 bitscore = score if scored else ""
-                table.write(f"{tip}\t{role}\td__Bacteria;p__P;c__C;o__O;f__F;g__{genus};s__{genus} {tip}\t{bitscore}\n")
+                identity = "94.25" if tip == "B" else ""
+                table.write(f"{tip}\t{role}\td__Bacteria;p__P;c__C;o__O;f__F;g__{genus};s__{genus} {tip}\t{bitscore}\t{identity}\n")
         return folder
 
     def test_cli_computes_branch_distances_without_same_genus(self):
@@ -43,6 +44,8 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertEqual(set(points), set("QABCD"))
             self.assertAlmostEqual(points["B"]["host"], .7)
             self.assertAlmostEqual(points["B"]["gene"], .03)
+            self.assertEqual(points["B"]["pident"], 94.25)
+            self.assertIsNone(points["A"]["pident"])
             self.assertEqual(points["Q"]["host"], 0)
             self.assertEqual(points["Q"]["gene"], 0)
 
@@ -106,6 +109,8 @@ class BranchDistanceTests(unittest.TestCase):
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('["Branch lengths","pages/002.html?orf=orf%202"]', index)
             self.assertIn('"page_size":20', index)
+            self.assertIn('<select data-role="page-size"><option value="10">10</option><option value="20" selected>20</option>', index)
+            self.assertIn('<option value="1000">1,000</option>', index)
             self.assertIn('data-role="classification"', index)
             self.assertIn('<option value="hgt_candidate">HGT (1)</option>', index)
             self.assertIn('"id":"orf 2","classification":"hgt_candidate","cells":["HGT","orf 2"', index)

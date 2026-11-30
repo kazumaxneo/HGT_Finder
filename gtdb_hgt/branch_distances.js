@@ -2,16 +2,25 @@
   'use strict';
   const {rankNames, escape, speciesName, taxonKey, color, treeNote, treeSvg} =
     typeof module !== 'undefined' ? require('./phylogeny_view.js') : phylogenyView;
-  const yLabels = {gene: 'Gene-tree patristic distance', residual: 'Observed − fitted distance', ratio: 'Observed / fitted distance'};
+  const yLabels = {
+    gene: 'Gene-tree patristic distance', blastp: 'BLASTP p-distance (1 − identity)',
+    residual: 'Observed − fitted distance', ratio: 'Observed / fitted distance',
+  };
   const fmt = n => Number(n.toPrecision(4)).toString();
   const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'nearest_gene_distance';
   const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Closest in gene tree' : 'Selected reference';
   const percentOfFit = point => Number.isFinite(point.ratio) ? `${fmt(100 * point.ratio)}%` : '';
+  const blastpDistance = (point, query) => {
+    if (point.tip === query) return 0;
+    return Number.isFinite(point.pident) && point.pident >= 0 && point.pident <= 100
+      ? (100 - point.pident) / 100 : null;
+  };
 
-  function fitDistances(entry, focus) {
-    const reference = entry.points.filter(p => p.tip !== entry.query && p.tip !== focus && p.host > 0);
+  function fitDistances(entry, focus, distance = point => point.gene) {
+    const reference = entry.points.filter(p => p.tip !== entry.query && p.tip !== focus &&
+      p.host > 0 && Number.isFinite(distance(p)));
     if (reference.length < 3) return null;
-    const ratios = reference.map(p => p.gene / p.host).sort((a, b) => a - b);
+    const ratios = reference.map(p => distance(p) / p.host).sort((a, b) => a - b);
     const mid = Math.floor(ratios.length / 2);
     const slope = ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2;
     if (!Number.isFinite(slope)) return null;
@@ -23,7 +32,9 @@
   function modelFor(entry, rank, ranks, focus, metric, taxon, xmax, showFit) {
     const index = ranks.indexOf(rank);
     const host = taxonKey(entry.points.find(p => p.tip === entry.query), index);
-    const fit = fitDistances(entry, focus);
+    const blastp = metric === 'blastp';
+    const distance = blastp ? point => blastpDistance(point, entry.query) : point => point.gene;
+    const fit = fitDistances(entry, focus, distance);
     const groups = new Map();
     const points = [];
     const upper = xmax > 0 ? xmax : entry.points.reduce((bound, p) => Math.max(bound, p.host), .001) * 1.035;
@@ -36,12 +47,15 @@
       }
       if (!isQuery) groups.get(key).count++;
       if (point.host > upper || (!isQuery && taxon !== '*' && taxon !== key)) continue;
+      const observed = distance(point);
+      if (!Number.isFinite(observed)) continue;
       const expected = fit ? fit.slope * point.host : null;
-      const residual = fit ? point.gene - expected : null;
-      const ratio = expected > 0 ? point.gene / expected : null;
-      const shown = {gene: point.gene, residual, ratio}[metric];
+      const residual = fit ? observed - expected : null;
+      const ratio = expected > 0 ? observed / expected : null;
+      const shown = metric === 'residual' ? residual : metric === 'ratio' ? ratio : observed;
       if (shown === null || !Number.isFinite(shown)) continue;
-      points.push({...point, expected, residual, ratio, shown, isQuery, isFocus: point.tip === focus, key});
+      points.push({...point, pident: isQuery ? 100 : point.pident, blastp_distance: blastpDistance(point, entry.query),
+        expected, residual, ratio, shown, isQuery, isFocus: point.tip === focus, key});
     }
     return {entry, rank, fit, metric, upper, showFit, groups, points};
   }
@@ -52,12 +66,15 @@
     const displayed = model.points.map(p => p.shown);
     const focal = model.points.find(p => p.isFocus);
     const curves = model.showFit && model.fit;
-    if (curves && model.metric === 'gene' && focal) displayed.push(focal.expected);
+    const rawDistance = model.metric === 'gene' || model.metric === 'blastp';
+    const ceiling = model.metric === 'blastp' ? 1 : Infinity;
+    const focalFitInRange = focal && focal.expected <= ceiling;
+    if (curves && rawDistance && focalFitInRange) displayed.push(focal.expected);
     let low = displayed.reduce((bound, value) => Math.min(bound, value), baseline);
     let high = displayed.reduce((bound, value) => Math.max(bound, value), baseline);
     const padding = Math.max(.001, (high - low) * .055);
     if (low < 0) low -= padding;
-    high += padding;
+    high = Math.min(ceiling, high + padding);
     const x = value => left + value / model.upper * (right - left);
     const y = value => bottom - (value - low) / (high - low) * (bottom - top);
     const visible = new Set(model.points.map(p => p.key));
@@ -66,13 +83,13 @@
     if (focal && !legend.some(g => g.key === focal.key)) legend[11] = model.groups.get(focal.key);
     const height = 555 + Math.ceil(legend.length / 4) * 22;
     const name = model.entry.gene || model.entry.product || model.entry.orf_id;
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Host and gene tree branch-length comparison"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
+    let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Host-tree distance versus ${escape(yLabels[model.metric])}"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
 <text x="${left}" y="26" font-size="18" font-weight="650">${escape(name)}</text>
 <text x="${left}" y="49" class="note" font-size="13">${escape(model.entry.orf_id)} · Color by ${escape(rankNames[model.rank].toLowerCase())}</text>`;
     if (focal) {
       const taxon = speciesName(focal);
       const label = taxon.length > 54 ? `${taxon.slice(0, 53)}…` : taxon;
-      const ratio = percentOfFit(focal);
+      const ratio = focalFitInRange ? percentOfFit(focal) : '';
       const comparison = ratio ? ` · ${ratio} of fitted distance` : '';
       svg += `<text x="${left}" y="70" class="note" font-size="13">${focusLabel(model.entry, focal.tip)} (circled) · ${escape(label)}${comparison}</text>`;
     }
@@ -84,7 +101,7 @@
 <text x="${left - 9}" y="${y(yv) + 4}" text-anchor="end" font-size="12">${fmt(yv)}</text>`;
     }
     if (curves) {
-      if (model.metric === 'gene') {
+      if (rawDistance) {
         const rightmost = model.fit.slope > 0 ? Math.min(model.upper, high / model.fit.slope) : model.upper;
         const end = Math.min(rightmost, model.fit.max);
         const start = Math.min(end, model.fit.min);
@@ -98,16 +115,17 @@
     svg += `<path d="M ${left} ${top} V ${bottom} H ${right}" stroke="#203642" fill="none"/>
 <text x="${(left+right)/2}" y="${bottom+51}" text-anchor="middle" font-size="15">Host-tree patristic distance</text>
 <text x="21" y="${(top+bottom)/2}" transform="rotate(-90 21 ${(top+bottom)/2})" text-anchor="middle" font-size="15">${escape(yLabels[model.metric])}</text>`;
-    if (curves && focal) {
+    if (curves && focalFitInRange) {
       const nx = x(focal.host);
-      const fittedY = y(model.metric === 'gene' ? focal.expected : baseline);
-      svg += `<path d="M ${nx} ${fittedY} V ${y(focal.shown)}" stroke="#a64431" stroke-dasharray="2 3" stroke-width="1.35"/>
-<circle cx="${nx}" cy="${fittedY}" r="4.4" fill="white" stroke="#a64431"/>`;
+      const fitted = rawDistance ? focal.expected : baseline;
+      const fittedY = y(Math.min(high, fitted));
+      svg += `<path d="M ${nx} ${fittedY} V ${y(focal.shown)}" stroke="#a64431" stroke-dasharray="2 3" stroke-width="1.35"/>`;
+      if (fitted <= high) svg += `<circle cx="${nx}" cy="${fittedY}" r="4.4" fill="white" stroke="#a64431"/>`;
     }
     const points = [...model.points].sort((a, b) => Number(a.isFocus)-Number(b.isFocus));
     points.forEach((p, i) => {
       const mark = p.isFocus ? `${focusLabel(model.entry, p.tip)} · ` : '';
-      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · Host ${fmt(p.host)}, gene ${fmt(p.gene)}`;
+      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · Host ${fmt(p.host)} · ${yLabels[model.metric]} ${fmt(p.shown)}`;
       const fill = p.isQuery ? 'white' : model.groups.get(p.key).color;
       const center = `cx="${x(p.host)}" cy="${y(p.shown)}"`;
       if (p.isFocus) svg += `<circle ${center} r="9.5" fill="white" stroke="#a64431" stroke-width="2.4" pointer-events="none"/>`;
@@ -122,9 +140,13 @@
     return {svg: svg + '</svg>', points};
   }
 
-  function pointsTsv(points) {
-    const fields = ['tip', 'genome', 'taxonomy', 'host', 'gene', 'expected', 'residual', 'ratio', 'isQuery', 'isFocus', 'bitscore'];
-    const rows = points.map(p => fields.map(f => f === 'taxonomy' ? p[f].join(';') : (p[f] ?? '')).join('\t'));
+  function pointsTsv(points, metric = 'gene') {
+    const fields = ['tip', 'genome', 'taxonomy', 'host', 'gene', 'expected', 'residual', 'ratio', 'isQuery', 'isFocus',
+      'bitscore', 'pident', 'blastp_distance', 'y_axis', 'plotted_y'];
+    const rows = points.map(point => {
+      const row = {...point, taxonomy: point.taxonomy.join(';'), y_axis: metric, plotted_y: point.shown};
+      return fields.map(field => row[field] ?? '').join('\t');
+    });
     return [fields.join('\t'), ...rows].join('\n') + '\n';
   }
 
@@ -133,6 +155,7 @@
 
   const el = id => document.getElementById(id);
   const genes = el('gene'), ranks = el('rank'), taxon = el('taxon'), focus = el('focus');
+  const metric = el('metric'), blastpOption = metric.querySelector('option[value="blastp"]');
   let shown;
   const entry = () => payload.entries[genes.selectedIndex];
   const add = (select, label, value) => select.add(new Option(label, value));
@@ -141,6 +164,7 @@
   ranks.value = 'genus';
   const params = new URLSearchParams(location.search);
   if (payload.entries.some(e => e.orf_id === params.get('orf'))) genes.value = params.get('orf');
+  if (Object.hasOwn(yLabels, params.get('metric'))) metric.value = params.get('metric');
 
   function populateTaxa() {
     taxon.replaceChildren();
@@ -160,6 +184,10 @@
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
     }
     focus.value = item.focus || '';
+    const hasIdentity = item.points.some(p => p.tip !== item.query && blastpDistance(p, item.query) !== null);
+    blastpOption.disabled = !hasIdentity;
+    blastpOption.textContent = hasIdentity ? 'BLASTP p-distance' : 'BLASTP p-distance (identity unavailable)';
+    if (!hasIdentity && metric.value === 'blastp') metric.value = 'gene';
     el('xmax').value = '';
     populateTaxa();
     render();
@@ -182,8 +210,10 @@
 
   function detail(point) {
     if (!point) return;
-    const fitted = point.expected === null ? '' : ` · Fitted ${fmt(point.expected)} · Residual ${fmt(point.residual)}`;
-    const ratio = point.isFocus ? percentOfFit(point) : '';
+    const aboveRange = metric.value === 'blastp' && point.expected > 1;
+    const fitted = point.expected === null ? '' : aboveRange ? ' · Linear fit exceeds 1' :
+      ` · Fitted ${fmt(point.expected)} · Residual ${fmt(point.residual)}`;
+    const ratio = point.isFocus && !aboveRange ? percentOfFit(point) : '';
     const score = !point.isQuery && Number.isFinite(point.bitscore) ? ` · Bit score ${fmt(point.bitscore)}` : '';
     const query = entry().points.find(p => p.tip === entry().query);
     const genus = taxonKey(point, 5), queryGenus = taxonKey(query, 5);
@@ -191,16 +221,22 @@
       ? (genus === queryGenus ? ' · Same genus as query' : ' · Different genus from query') : '';
     const role = point.isFocus ? `${focusLabel(entry(), point.tip)}  ·  ` : '';
     const name = point.isQuery ? 'Query' : speciesName(point);
-    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
+    const identity = point.blastp_distance === null ? '' :
+      ` · BLASTP p-distance ${fmt(point.blastp_distance)} (${fmt(point.pident)}% identity)`;
+    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${identity}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
   }
 
   function render() {
-    const model = modelFor(entry(), ranks.value, payload.ranks, focus.value, el('metric').value,
+    const model = modelFor(entry(), ranks.value, payload.ranks, focus.value, metric.value,
                            taxon.value, el('xmax').valueAsNumber, el('fit').checked);
     shown = svgFor(model);
     el('plot').innerHTML = shown.svg;
     const info = model.fit ? `${model.fit.count} used for fit · Slope ${fmt(model.fit.slope)}` : 'The fit needs at least three references with positive host distances.';
-    el('stats').textContent = `${model.entry.points.length-1} references · ${shown.points.filter(p => !p.isQuery).length} shown · ${info}`;
+    const references = model.entry.points.filter(p => p.tip !== model.entry.query);
+    const withoutIdentity = model.metric === 'blastp' ? references.filter(p => blastpDistance(p, model.entry.query) === null).length : 0;
+    const missing = withoutIdentity ? ` · ${withoutIdentity} missing BLASTP identity` : '';
+    el('stats').textContent = `${references.length} references · ${shown.points.filter(p => !p.isQuery).length} shown · ${info}${missing}`;
+    el('distance-key').hidden = model.metric !== 'blastp';
     const focal = shown.points.find(p => p.isFocus);
     el('details').textContent = focus.value && !focal ? 'The selected reference is outside the current view.' : 'Hover over a point to see its distances.';
     detail(focal);
@@ -227,11 +263,12 @@
     const url = URL.createObjectURL(new Blob([content], {type}));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${entry().orf_id}_branch_distances.${suffix}`;
+    const name = metric.value === 'gene' ? 'branch_distances' : `${metric.value}_distance`;
+    link.download = `${entry().orf_id}_${name}.${suffix}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   el('svg').onclick = () => download(shown.svg, 'image/svg+xml', 'svg');
-  el('tsv').onclick = () => download(pointsTsv(shown.points), 'text/tab-separated-values', 'tsv');
+  el('tsv').onclick = () => download(pointsTsv(shown.points, metric.value), 'text/tab-separated-values', 'tsv');
   populateGene();
 }());

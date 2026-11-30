@@ -34,12 +34,13 @@
 
   const root = document.currentScript.closest('[data-report-table]');
   const el = role => root.querySelector(`[data-role="${role}"]`);
-  const {rows, page_size: pageSize} = JSON.parse(el('data').textContent);
+  const {rows, page_size: defaultPageSize} = JSON.parse(el('data').textContent);
   const indexed = rows.map(row => ({...row, key: normalize([row.id, ...row.cells].join(' '))}));
   const body = root.querySelector('tbody');
   const sortButtons = [...root.querySelectorAll('[data-sort-column]')];
   let matches = indexed;
   let currentPage = 1;
+  let pageSize = defaultPageSize;
   let sortColumn = null;
   let descending = false;
 
@@ -92,6 +93,12 @@
   el('prev').onclick = () => render(currentPage - 1);
   el('next').onclick = () => render(currentPage + 1);
   el('page').onchange = event => render(event.target.valueAsNumber);
+  const sizeControl = el('page-size');
+  sizeControl.value = String(pageSize);
+  sizeControl.onchange = event => {
+    pageSize = Number(event.target.value);
+    render(1);
+  };
   const classification = el('classification');
   function filter() {
     matches = matchingRows(indexed, el('search').value, classification?.value);

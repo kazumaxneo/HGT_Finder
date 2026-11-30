@@ -69,7 +69,12 @@ def read_tips(path, orf, taxonomies):
             except ValueError:
                 score = 0.0
             bitscore = score if math.isfinite(score) and score > 0 else None
-            metadata[tip] = (genome, taxa, bitscore)
+            try:
+                value = float(row.get("pident") or row.get("identity") or "")
+            except ValueError:
+                value = math.nan
+            identity = value if 0 <= value <= 100 else None
+            metadata[tip] = (genome, taxa, bitscore, identity)
             if (row.get("role") or "").strip().lower() == "query" or row.get("subject") == orf:
                 queries.add(tip)
     return metadata, queries
@@ -120,8 +125,9 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
     x = host_cache[query]
     y = distances_from_query(gene, gene_tips, query)
     def tip_data(tip):
-        genome, tax, bitscore = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None))
-        return dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS], bitscore=bitscore)
+        genome, tax, bitscore, identity = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None, None))
+        return dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS],
+                    bitscore=bitscore, pident=identity)
 
     points = [dict(tip_data(tip), host=x[tip], gene=y[tip]) for tip in sorted(shared)]
     focus_source = "manual" if focus is not None else "nearest_gene_distance"

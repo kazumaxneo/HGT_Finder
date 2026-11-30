@@ -57,9 +57,11 @@ def candidate_hits(db_path, orfs, tip_by_genome, query_tip, query_genus, distanc
     with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         required = {"hits": {"q", "genome", "subject", "bits", "qcov", "scov"},
                     "reference_taxonomy": {"genome", "accession", "taxonomy"}}
+        schema = {table: {col[1] for col in db.execute(f"PRAGMA table_info({table})")} for table in required}
         for table, columns in required.items():
-            if not columns <= {col[1] for col in db.execute(f"PRAGMA table_info({table})")}:
+            if not columns <= schema[table]:
                 raise ValueError(f"{db_path}: {table} must contain {', '.join(sorted(columns))}")
+        identity_column = "pident" if "pident" in schema["hits"] else "NULL"
         taxa = {number: (tip_by_genome.get(canonical_accession(accession)), json.loads(tax))
                 for number, accession, tax in db.execute("SELECT genome,accession,taxonomy FROM reference_taxonomy")}
         if not any(tip and tip != query_tip for tip, _ in taxa.values()):
@@ -67,12 +69,12 @@ def candidate_hits(db_path, orfs, tip_by_genome, query_tip, query_genus, distanc
         candidates = {}
         for orf in orfs:
             rows = []
-            hits = db.execute("SELECT genome,subject,bits FROM hits WHERE q=? AND qcov>=? AND scov>=?",
+            hits = db.execute(f"SELECT genome,subject,bits,{identity_column} FROM hits WHERE q=? AND qcov>=? AND scov>=?",
                               (orf, coverage, coverage))
-            for genome, subject, bits in hits:
+            for genome, subject, bits, pident in hits:
                 tip, tax = taxa[genome]
                 if tip and tip != query_tip:
-                    rows.append(dict(tip=tip, subject=subject, bits=bits, tax=tax))
+                    rows.append(dict(tip=tip, subject=subject, bits=bits, pident=pident, tax=tax))
             candidates[orf] = select_refs(rows, query_genus, distance, pool)
     return candidates
 
@@ -183,8 +185,9 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
                     return status
                 folder.mkdir()
                 gene_tree.replace(folder / "gene.nwk")
-            tips = [dict(tip_id=query_tip, gtdb_taxonomy=_lineage_text(query_tax), role="query", bitscore="")]
-            tips += [dict(tip_id=r["tip"], gtdb_taxonomy=_lineage_text(r["tax"]), role="", bitscore=r["bits"]) for r in refs]
+            tips = [dict(tip_id=query_tip, gtdb_taxonomy=_lineage_text(query_tax), role="query", bitscore="", pident="")]
+            tips += [dict(tip_id=r["tip"], gtdb_taxonomy=_lineage_text(r["tax"]), role="",
+                          bitscore=r["bits"], pident=r["pident"]) for r in refs]
             tsv_write(folder / "tips.tsv", tips)
             status["status"] = "plotted"
             return status

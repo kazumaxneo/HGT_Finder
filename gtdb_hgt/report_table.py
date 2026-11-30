@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 REPORT_PAGE_SIZE = 20
+REPORT_PAGE_SIZES = (10, 20, 50, 100, 1000)
 INHERITANCE_LABELS = {
     "vertical_compatible": "Orthologous",
     "hgt_candidate": "HGT",
@@ -39,6 +40,8 @@ def paginated_table(table_id, headings, rows, *, classifications=None, unsortabl
             label = f'<button class="column-sort" type="button" data-sort-column="{i}">{label}<span aria-hidden="true"></span></button>'
         header.append(f'<th scope="col">{label}</th>')
     script = Path(__file__).with_name("report_table.js").read_text(encoding="utf-8")
+    page_sizes = "".join(f'<option value="{size}"{" selected" if size == REPORT_PAGE_SIZE else ""}>{size:,}</option>'
+                         for size in REPORT_PAGE_SIZES)
     filter_control = ""
     if classifications:
         counts = Counter(row.get("classification") for row in rows)
@@ -48,7 +51,8 @@ def paginated_table(table_id, headings, rows, *, classifications=None, unsortabl
                           f'<option value="">All ({len(rows):,})</option>{options}</select></label>')
     return f'''<div class="report-table" data-report-table>
 <div class="table-tools"><div class="table-filters">{filter_control}<label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label></div>
-<nav class="pagination" aria-label="Gene table pages"><button type="button" data-role="prev">Previous</button>
+<nav class="pagination" aria-label="Gene table pages"><label>Rows per page <select data-role="page-size">{page_sizes}</select></label>
+<button type="button" data-role="prev">Previous</button>
 <label>Page <input type="number" min="1" step="1" data-role="page"></label>
 <span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">Next</button></nav>
 <span class="row-summary" data-role="summary" aria-live="polite"></span></div>
