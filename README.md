@@ -98,7 +98,7 @@ HGT_Finder build-db \
 | 移動平均 `--window` | 隣接5 ORF |
 | 平均に必要な有効ORF `--min-valid` | 3 |
 | windowを分ける遺伝子間距離 `--max-gap-bp` | 10,000 bp超 |
-| 仮の領域閾値 `--threshold` | 0.15 |
+| 仮のORF・領域閾値 `--threshold` | 0.15 |
 | 候補の最小長 `--min-region-orfs` | 3 ORF |
 | サンキーの僅差 `--sankey-margin` | 0.01（1%以下） |
 
@@ -210,6 +210,8 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 `branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
 
 メインレポートと枝長比較の遺伝子一覧では、概要の下に遺伝子表を20件ずつ表示します。遺伝子名、ORF ID、注釈で全件を検索でき、「前へ」「次へ」またはページ番号で移動できます。
+
+メインレポートの左端に一次判定を表示し、判定と遺伝子名の検索を組み合わせて絞り込めます。品質・支持条件を満たし、近縁ヒットが `--min-close-species` 以上の遺伝子を対象に、正のORFスコアが `--threshold` 以上なら「水平伝播候補」、ORFスコアが0以下で近縁側の最高ビットスコアが遠縁側を上回る場合は「垂直遺伝と整合」とします。その他は「保留」です。判定はORF単位で、領域の移動平均や枝長図の強調点とは別の値です。`orf_scores.tsv` でも `inheritance_call` として確認できます。
 
 ### ゲノム座標・GC含量・2塩基組成
 

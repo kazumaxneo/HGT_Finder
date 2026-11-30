@@ -3,9 +3,11 @@
 
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase();
 
-  function matchingRows(rows, query) {
+  function matchingRows(rows, query, classification = '') {
     const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
-    return terms.length ? rows.filter(row => terms.every(term => row.key.includes(term))) : rows;
+    if (!terms.length && !classification) return rows;
+    return rows.filter(row => (!classification || row.classification === classification) &&
+                        terms.every(term => row.key.includes(term)));
   }
 
   function pageFor(rows, requested, pageSize) {
@@ -33,6 +35,7 @@
     for (const row of visible) {
       const tr = body.insertRow();
       tr.dataset.id = row.id;
+      if (row.classification) tr.dataset.classification = row.classification;
       row.cells.forEach((value, i) => {
         const td = tr.insertCell();
         if (row.zoom === i) {
@@ -74,9 +77,12 @@
   el('prev').onclick = () => render(currentPage - 1);
   el('next').onclick = () => render(currentPage + 1);
   el('page').onchange = event => render(event.target.valueAsNumber);
-  el('search').oninput = event => {
-    matches = matchingRows(indexed, event.target.value);
+  const classification = el('classification');
+  function filter() {
+    matches = matchingRows(indexed, el('search').value, classification?.value);
     render(1);
-  };
+  }
+  el('search').oninput = filter;
+  if (classification) classification.onchange = filter;
   render(1);
 }());

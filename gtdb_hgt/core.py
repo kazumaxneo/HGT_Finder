@@ -144,6 +144,9 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         donor = max(supported or list(d), key=lambda key: (median(h["bitscore"] for h in d[key]), len(d[key]), key)) if d else None
         dh = d[donor] if donor else []
         top = best_bit_hit(hits)
+        top_group = top["group"] if top else ""
+        if top and any(hit["group"] != top_group and hit["bitscore"] == top["bitscore"] for hit in hits):
+            top_group = "tied"
         top_quality = hit_quality(top)
         donor_quality = hit_quality(best_bit_hit(dh))
         db = median(h["bitscore"] for h in dh) if dh else None
@@ -212,9 +215,22 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "top_hit_evalue": top.get("evalue") if top else None,
                        "top_hit_quality": top_quality, "donor_top_hit_quality": donor_quality,
                        "min_hit_quality": min_hit_quality, "quality_status": quality_status,
-                       "eligible_for_window": eligible, "flags": ";".join(flags),
+                       "eligible_for_window": eligible, "flags": ";".join(flags), "top_hit_group": top_group,
                        **{key: counts[q][key] for key in ("raw_hits", "eligible_protein_hits", "filtered_alignment", "unknown_taxonomy", "excluded_self")}})
     return scored, summaries
+
+
+def inheritance_call(row, threshold, min_close_species):
+    """Give an ORF-level screening label from the existing similarity evidence."""
+    score = row.get("orf_score")
+    close_hits = row.get("close_hit_species") or 0
+    if score is None or not row.get("eligible_for_window") or close_hits < min_close_species:
+        return "unresolved"
+    if score > 0 and score >= threshold:
+        return "hgt_candidate"
+    if score <= 0 and row.get("top_hit_group") == "close":
+        return "vertical_compatible"
+    return "unresolved"
 
 
 def smooth_and_regions(scored, window=5, min_valid=3, threshold=0.15,

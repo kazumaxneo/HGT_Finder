@@ -14,7 +14,7 @@ from pathlib import Path
 from . import __version__
 from .branch_distances import parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
-from .core import collect_hits, score_genes, self_scores, smooth_and_regions
+from .core import collect_hits, inheritance_call, score_genes, self_scores, smooth_and_regions
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tsv_write)
@@ -76,7 +76,7 @@ def add_analysis(p):
     p.add_argument("--window", type=int, default=5, help="Odd count of adjacent ORFs (default 5)")
     p.add_argument("--min-valid", type=int, default=3)
     p.add_argument("--max-gap-bp", type=int, default=10000)
-    p.add_argument("--threshold", type=float, default=0.15, help="Provisional score threshold; not validated probability")
+    p.add_argument("--threshold", type=float, default=0.15, help="Provisional score threshold for HGT candidates and regions")
     p.add_argument("--min-region-orfs", type=int, default=3)
     p.add_argument("--database-label", default="GTDB reference database (release not verified)")
     p.add_argument("--sankey", action="store_true", help="Write offline interactive contig taxonomy Sankey plot")
@@ -274,6 +274,8 @@ def analyze(a, folder: Path):
         raise ValueError("No taxonomy-mapped eligible hits for any ORF. Check ID mapping, taxonomy, self exclusions and coverage filters.")
     scored, regions = smooth_and_regions(scored, a.window, a.min_valid, a.threshold,
                                          a.max_gap_bp, a.min_region_orfs)
+    for row in scored:
+        row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
     tsv_write(folder / "orf_scores.tsv", scored)
     region_fields = ["region_id", "contig", "start", "end", "n_orfs", "n_scored_orfs", "mean_window_score", "mean_raw_score", "donor_taxon", "donor_agreement", "orf_ids", "boundary_note"]
     tsv_write(folder / "regions.tsv", regions, region_fields)

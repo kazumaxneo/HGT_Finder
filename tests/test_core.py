@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from gtdb_hgt.cli import parser, validate
-from gtdb_hgt.core import collect_hits, score_genes, smooth_and_regions
+from gtdb_hgt.core import collect_hits, inheritance_call, score_genes, smooth_and_regions
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
 
@@ -46,8 +46,28 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(r["donor_median_bitscore"], 440)
             self.assertEqual(r["donor_label"], "g__B")
             self.assertAlmostEqual(r["orf_score"], .2)
+            self.assertEqual(r["top_hit_group"], "distal")
+            self.assertEqual(inheritance_call(r, .15, 3), "hgt_candidate")
             self.assertTrue(r["eligible_for_window"])
             self.assertEqual(r["excluded_self"], 1)
+
+    def test_cross_group_bit_score_tie_is_explicit(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "hits.tsv"
+            self.write_hits(path)
+            best, counts, _ = collect_hits(path, self.taxa, self.qt, "genus", "genus", "species")
+            best["q1"][tax_key(self.taxa["c1"], "species")]["bitscore"] = 490
+            rows, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt)
+            self.assertEqual(rows[0]["top_hit_group"], "tied")
+
+    def test_orf_prediction_keeps_ambiguous_evidence_unresolved(self):
+        good = dict(orf_score=-.2, close_hit_species=3, eligible_for_window=True, top_hit_group="close")
+        self.assertEqual(inheritance_call(good, .15, 3), "vertical_compatible")
+        self.assertEqual(inheritance_call(dict(good, orf_score=.15), .15, 3), "hgt_candidate")
+        for changes in (dict(orf_score=.04), dict(top_hit_group="distal"), dict(top_hit_group="tied"),
+                        dict(eligible_for_window=False), dict(orf_score=None), dict(orf_score=.9, close_hit_species=0)):
+            with self.subTest(changes=changes):
+                self.assertEqual(inheritance_call({**good, **changes}, .15, 3), "unresolved")
 
     def test_disk_and_memory_aggregation_agree(self):
         with tempfile.TemporaryDirectory() as d:
