@@ -17,7 +17,8 @@ select,input[type=number]{border:1px solid var(--line);border-radius:3px;backgro
 input[type=number]{width:95px}select#gene{max-width:min(560px,85vw)}
 .links{display:flex;flex-wrap:wrap;gap:20px}.links button{border:0;padding:0;background:none;color:#175976;text-decoration:underline;cursor:pointer}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #286b92;outline-offset:3px}
-.plot{border-top:1px solid var(--line);overflow:auto}svg{display:block;width:100%;height:auto;min-width:540px}
+.plot{border-top:1px solid var(--line);overflow:auto}.plot svg{display:block;width:100%;height:auto;min-width:540px}
+#inline-tree{margin:24px 0;border-top:1px solid var(--line)}#inline-tree h2{margin:.7em 0 0}#tree-plot{overflow-x:auto}
 svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -39,11 +40,15 @@ svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-
 <p id="stats" aria-live="polite"></p>
 <p id="details" aria-live="polite"></p>
 <div id="plot" class="plot"></div>
-<div class="links"><a id="gene-tree" hidden>View gene tree</a><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>
+<div class="links"><a id="gene-tree" hidden>Open gene tree separately</a><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>
+<section id="inline-tree" aria-labelledby="gene-tree-heading" hidden>
+<h2 id="gene-tree-heading">Gene tree</h2><p id="tree-key" class="hint"></p><div id="tree-plot"></div>
+</section>
 <p class="hint">The ring marks the reference with the shortest gene-tree distance from the query, including references in the same genus. Select a point to change the highlighted reference.</p>
 <p class="hint">The fitted slope is the median gene-to-host distance ratio after excluding the highlighted reference. The dashed line indicates extrapolation. Filtering or zooming changes the view while keeping the fit fixed.</p>
 </main>
 <script>
+/* TREE */
 /* DATA */
 /* SCRIPT */
 </script></body>

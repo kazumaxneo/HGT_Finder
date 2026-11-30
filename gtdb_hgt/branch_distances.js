@@ -1,10 +1,9 @@
 (function () {
   'use strict';
-  const rankNames = {domain: 'Domain', phylum: 'Phylum', class: 'Class', order: 'Order', family: 'Family', genus: 'Genus', species: 'Species'};
+  const {rankNames, escape, speciesName, taxonKey, color, treeNote, treeSvg} =
+    typeof module !== 'undefined' ? require('./phylogeny_view.js') : phylogenyView;
   const yLabels = {gene: 'Gene-tree patristic distance', residual: 'Observed − fitted distance', ratio: 'Observed / fitted distance'};
   const fmt = n => Number(n.toPrecision(4)).toString();
-  const escape = text => String(text).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
-  const speciesName = point => point.taxonomy[6]?.replace(/^s__/, '') || point.genome;
   const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'nearest_gene_distance';
   const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Closest in gene tree' : 'Selected reference';
   const percentOfFit = point => Number.isFinite(point.ratio) ? `${fmt(100 * point.ratio)}%` : '';
@@ -19,18 +18,6 @@
     const min = reference.reduce((bound, p) => Math.min(bound, p.host), Infinity);
     const max = reference.reduce((bound, p) => Math.max(bound, p.host), 0);
     return {slope, min, max, count: reference.length};
-  }
-
-  function taxonKey(point, index) {
-    return point.taxonomy[index] ? point.taxonomy.slice(0, index + 1).join(';') : '';
-  }
-
-  function color(key, host) {
-    if (!key) return '#85959b';
-    if (key === host) return '#226e8e';
-    let hash = 2166136261;
-    for (const ch of key) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619) >>> 0;
-    return `hsl(${hash % 360}, ${55 + (hash >>> 8) % 22}%, ${35 + (hash >>> 16) % 17}%)`;
   }
 
   function modelFor(entry, rank, ranks, focus, metric, taxon, xmax, showFit) {
@@ -173,13 +160,24 @@
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
     }
     focus.value = item.focus || '';
-    const tree = el('gene-tree');
-    tree.hidden = !item.tree_page;
-    if (item.tree_page) tree.setAttribute('href', item.tree_page);
-    else tree.removeAttribute('href');
     el('xmax').value = '';
     populateTaxa();
     render();
+  }
+
+  function renderTree(item) {
+    const treeLink = el('gene-tree');
+    treeLink.hidden = !item.tree_page;
+    if (item.tree_page) {
+      const suffix = ranks.value === 'genus' ? '' : `?rank=${encodeURIComponent(ranks.value)}`;
+      treeLink.setAttribute('href', item.tree_page + suffix);
+    } else {
+      treeLink.removeAttribute('href');
+    }
+    const layout = item.tree_layout;
+    el('inline-tree').hidden = !layout;
+    el('tree-key').textContent = layout ? treeNote(layout) : '';
+    el('tree-plot').innerHTML = layout ? treeSvg(item, payload.ranks.indexOf(ranks.value), focus.value) : '';
   }
 
   function detail(point) {
@@ -206,6 +204,7 @@
     const focal = shown.points.find(p => p.isFocus);
     el('details').textContent = focus.value && !focal ? 'The selected reference is outside the current view.' : 'Hover over a point to see its distances.';
     detail(focal);
+    renderTree(model.entry);
   }
 
   function selectPoint(event) {

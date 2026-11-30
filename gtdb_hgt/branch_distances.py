@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from Bio import Phylo
 
-from .gene_tree_view import write_gene_tree
+from .gene_tree_view import gene_tree_layout, write_gene_tree
 from .io import RANKS, canonical_accession, digest, lineage
 from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
 
@@ -119,20 +119,24 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
         host_cache[query] = distances_from_query(host, host_tips, query)
     x = host_cache[query]
     y = distances_from_query(gene, gene_tips, query)
-    points = []
-    for tip in sorted(shared):
+    def tip_data(tip):
         genome, tax, bitscore = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None))
-        points.append(dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS],
-                           host=x[tip], gene=y[tip], bitscore=bitscore))
+        return dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS], bitscore=bitscore)
+
+    points = [dict(tip_data(tip), host=x[tip], gene=y[tip]) for tip in sorted(shared)]
     focus_source = "manual" if focus is not None else "nearest_gene_distance"
     if focus is None:
         focus = nearest_gene_reference(points, query)
     label = labels.get(orf, {})
-    return dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
-                query=query, focus=focus, focus_source=focus_source, points=points,
-                host_tips=len(host_tips), gene_tips=len(gene_tips),
-                host_sha256=host_hash, gene_sha256=digest(gene_path),
-                tips_sha256=digest(tip_path) if tip_path.is_file() else None)
+    entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
+                 query=query, focus=focus, focus_source=focus_source, points=points,
+                 host_tips=len(host_tips), gene_tips=len(gene_tips),
+                 host_sha256=host_hash, gene_sha256=digest(gene_path),
+                 tips_sha256=digest(tip_path) if tip_path.is_file() else None)
+    if label.get("inheritance_call") == "hgt_candidate":
+        unplotted = {tip: tip_data(tip) for tip in sorted(gene_tips.keys() - shared)}
+        entry["tree_layout"] = gene_tree_layout(gene, unplotted)
+    return entry
 
 
 def parse_focal_points(values):
@@ -222,10 +226,11 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
 def write_plot_page(path, entries, nav=""):
     template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
     js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
+    tree_js = Path(__file__).with_name("phylogeny_view.js").read_text(encoding="utf-8")
     payload = json.dumps(dict(ranks=RANKS, entries=entries), ensure_ascii=False, allow_nan=False)
     payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
-    replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "NAV": nav}
-    page = re.sub(r"/\* (DATA|SCRIPT|NAV) \*/", lambda match: replacements[match[1]], template)
+    replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "TREE": tree_js, "NAV": nav}
+    page = re.sub(r"/\* (DATA|SCRIPT|TREE|NAV) \*/", lambda match: replacements[match[1]], template)
     path.write_text(page, encoding="utf-8")
 
 

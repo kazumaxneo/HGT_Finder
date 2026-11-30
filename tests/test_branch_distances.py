@@ -20,7 +20,8 @@ class BranchDistanceTests(unittest.TestCase):
         with (folder / "tips.tsv").open("w", encoding="utf-8") as table:
             table.write("tip_id\trole\tgtdb_taxonomy\tbitscore\n")
             for tip, genus, score in [("Q", "Host", 0), ("A", "Host" if scored else "Far", 410),
-                                      ("B", "Host" if scored else "Extra", 320), ("C", "Far", 320), ("D", "", 990), ("H", "Far", 999)]:
+                                      ("B", "Host" if scored else "Extra", 320), ("C", "Far", 320),
+                                      ("D", "", 990), ("H", "Far", 999), ("G", "Far", 300)]:
                 role = "query" if tip == "Q" else ""
                 bitscore = score if scored else ""
                 table.write(f"{tip}\t{role}\td__Bacteria;p__P;c__C;o__O;f__F;g__{genus};s__{genus} {tip}\t{bitscore}\n")
@@ -114,9 +115,16 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertEqual(data["orf_tree_pages"], {"orf 2": "gene_trees/00002.html"})
             self.assertIn('["Gene tree","gene_trees/00002.html"]', index)
             self.assertNotIn("tree_page", data["entries"][0])
+            self.assertNotIn("tree_layout", data["entries"][0])
             self.assertEqual(data["entries"][1]["tree_page"], "../gene_trees/00002.html")
+            layout = data["entries"][1]["tree_layout"]
+            self.assertEqual(layout["tips"], 6)
+            self.assertEqual(layout["unplotted_tips"]["G"]["taxonomy"][5], "g__Far")
+            plot = (out / "pages/002.html").read_text(encoding="utf-8")
+            self.assertIn('id="inline-tree"', plot)
+            self.assertIn('"tree_layout":', plot)
             tree = out / data["orf_tree_pages"]["orf 2"]
-            self.assertIn("B · Highlighted reference", tree.read_text(encoding="utf-8").replace(" [B]", ""))
+            self.assertIn('id="tree-plot"', tree.read_text(encoding="utf-8"))
             self.assertEqual(tree.with_suffix(".nwk").read_bytes(), (folder / "gene.nwk").read_bytes())
 
     def test_rejects_incomplete_branch_lengths_and_invalid_focus(self):

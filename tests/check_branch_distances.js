@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {fitDistances, modelFor, svgFor, pointsTsv} = require('../gtdb_hgt/branch_distances.js');
+const {treeSvg} = require('../gtdb_hgt/phylogeny_view.js');
 
 const ranks = ['domain', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
 const entry = {orf_id: 'orf1', query: 'Q', focus: 'A', focus_source: 'nearest_gene_distance', points: [
@@ -26,3 +27,19 @@ const ungrouped = modelFor(entry, 'family', ranks, 'A', 'gene', '*', .25, true);
 assert.equal(ungrouped.groups.size, 1);
 assert.match(svgFor(ungrouped).svg, /stroke-dasharray="6 4"/);
 assert.doesNotMatch(svgFor(modelFor(entry, 'genus', ranks, 'A', 'ratio', '*', 0, false)).svg, /NaN|Infinity/);
+
+const tree = {...entry, tree_layout: {height: 150, scale: null, unplotted_tips: {}, nodes: [
+  {x: 25, y: 46, children: [1, 2]},
+  {x: 100, y: 24, tip: 'Q'},
+  {x: 50, y: 68, children: [3, 4]},
+  {x: 100, y: 56, tip: 'A'},
+  {x: 110, y: 80, tip: 'B'},
+]}};
+const genusSvg = treeSvg(tree, ranks.indexOf('genus'), 'A');
+const familySvg = treeSvg(tree, ranks.indexOf('family'), 'B');
+const colorFor = (svg, tip) => svg.match(new RegExp(`stroke="([^"]+)"[^>]+data-tree-tip="${tip}"`))[1];
+assert.equal(colorFor(genusSvg, 'A'), model.groups.get(focus.key).color);
+assert.equal(colorFor(familySvg, 'A'), ungrouped.groups.values().next().value.color);
+assert.notEqual(colorFor(genusSvg, 'A'), colorFor(familySvg, 'A'));
+assert.ok(genusSvg.includes('stroke="#627783"'));
+assert.match(familySvg, /class="reference">B · Highlighted reference/);
