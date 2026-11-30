@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import csv
+from heapq import nlargest
 import math
 from pathlib import Path
 from statistics import median
@@ -107,11 +108,32 @@ def collect_hits(path, taxa, query_tax, close_rank, donor_rank, exclude_rank,
     return best, counts, dict(audit)
 
 
+SCORE_DEFINITIONS = {
+    "adaptive": "(best-supported distal taxon upper-hit median - close upper-hit median) / query self bit score",
+    "all-hits": "(best-supported distal taxon median bit score - close species median bit score) / query self bit score",
+}
+
+
+def adaptive_hit_count(species_count):
+    """Use about half of small groups and a decreasing fraction of large ones."""
+    if species_count < 2:
+        return 0
+    half = (species_count + 1) // 2
+    upper_limit = max(5, 1 + math.isqrt(species_count - 1))
+    return max(2, min(half, upper_limit))
+
+
 def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                 donor_rank="genus", exclude_rank="species", query_genome=None,
-                min_close_genomes=3, min_donor_species=2, missing_close="zero", min_hit_quality=0):
+                min_close_genomes=3, min_donor_species=2, missing_close="zero", min_hit_quality=0,
+                *, score_method="all-hits"):
     if not math.isfinite(min_hit_quality) or not 0 <= min_hit_quality <= 1:
         raise ValueError("min-hit-quality must be between 0 and 1")
+    if score_method not in SCORE_DEFINITIONS:
+        raise ValueError(f"Unknown score method: {score_method}")
+    adaptive = score_method == "adaptive"
+    if adaptive:
+        min_donor_species = max(2, min_donor_species)
     close_key = tax_key(query_tax, close_rank)
     excluded = tax_key(query_tax, exclude_rank) if exclude_rank != "none" else None
     query_genome = canonical_accession(query_genome) if query_genome else None
@@ -128,20 +150,29 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         for h in hits:
             if h["group"] == "distal":
                 d[h["donor_key"]].append(h)
+        group_scores = {}
         for group, group_hits in d.items():
             values = [h["bitscore"] for h in group_hits]
+            all_median = median(values)
+            n_used = adaptive_hit_count(len(values)) if adaptive else len(values)
+            score_median = median(nlargest(n_used, values)) if adaptive and n_used else all_median
+            group_scores[group] = (score_median, n_used)
             summaries.append({"orf_id": q, "group": "distal", "taxon": ";".join(group),
-                              "species_count": len(values), "median_bitscore": median(values),
+                              "species_count": len(values), "median_bitscore": all_median,
                               "min_bitscore": min(values), "max_bitscore": max(values)})
+        close_used = adaptive_hit_count(len(c)) if adaptive else len(c)
+        cb = None
         if c:
             values = [h["bitscore"] for h in c]
+            all_median = median(values)
+            if close_used:
+                cb = median(nlargest(close_used, values)) if adaptive else all_median
             summaries.append({"orf_id": q, "group": "close", "taxon": ";".join(close_key),
-                              "species_count": len(values), "median_bitscore": median(values),
+                              "species_count": len(values), "median_bitscore": all_median,
                               "min_bitscore": min(values), "max_bitscore": max(values)})
-        # Best distal taxonomic bin by median; all eligible species in each bin
-        # contribute, rather than the top N hits. Sparse bins remain visible.
+        # Keep the best unsupported bin visible for auditing sparse references.
         supported = [key for key in d if len(d[key]) >= min_donor_species]
-        donor = max(supported or list(d), key=lambda key: (median(h["bitscore"] for h in d[key]), len(d[key]), key)) if d else None
+        donor = max(supported or d, key=lambda key: (group_scores[key][0], len(d[key]), key), default=None)
         dh = d[donor] if donor else []
         top = best_bit_hit(hits)
         top_group = top["group"] if top else ""
@@ -149,8 +180,9 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
             top_group = "tied"
         top_quality = hit_quality(top)
         donor_quality = hit_quality(best_bit_hit(dh))
-        db = median(h["bitscore"] for h in dh) if dh else None
-        cb = median(h["bitscore"] for h in c) if c else None
+        db, donor_used = group_scores.get(donor, (None, 0))
+        if not donor_used:
+            db = None
         normalizer = selfs.get(q)
         flags = []
         eligible = True
@@ -165,7 +197,10 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         elif len(dh) < min_donor_species:
             flags.append("sparse_distal_support")
             eligible = False
-        if cb is None:
+        if adaptive and c and not close_used:
+            flags.append("sparse_close_support")
+            eligible = False
+        elif cb is None:
             flags.append("close_not_detected_above_filters")
             if missing_close == "na":
                 eligible = False
@@ -178,7 +213,8 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         # exist. Neither side observed is always NA. Missing close zero is an
         # explicit censoring convention, never evidence of biological absence.
         score = None
-        if normalizer and hits and (cb is not None or missing_close == "zero"):
+        comparable = not adaptive or ((not c or close_used) and (not dh or supported))
+        if normalizer and hits and comparable and (cb is not None or missing_close == "zero"):
             score = ((db or 0.0) - (cb or 0.0)) / normalizer
             if abs(score) > 1:
                 flags.append("normalized_score_outside_unit_range")
@@ -205,6 +241,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         scored.append({**gene, "self_bitscore": normalizer, "close_rank": close_rank,
                        "donor_rank": donor_rank, "close_reference_species": close_species_available,
                        "close_hit_species": len(c), "distal_hit_species": sum(len(h) for h in d.values()),
+                       "close_scored_species": close_used, "donor_scored_species": donor_used,
                        "close_median_bitscore": cb, "donor_median_bitscore": db,
                        "donor_species": len(dh), "donor_taxon": ";".join(donor) if donor else "",
                        "donor_label": donor[-1] if donor else "", "raw_orf_score": raw_score, "orf_score": score,

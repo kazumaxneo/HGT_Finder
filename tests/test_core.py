@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from gtdb_hgt.cli import parser, validate
-from gtdb_hgt.core import collect_hits, inheritance_call, score_genes, smooth_and_regions
+from gtdb_hgt.core import adaptive_hit_count, collect_hits, inheritance_call, score_genes, smooth_and_regions
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
 
@@ -59,6 +59,30 @@ class ScoringTests(unittest.TestCase):
             best["q1"][tax_key(self.taxa["c1"], "species")]["bitscore"] = 490
             rows, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt)
             self.assertEqual(rows[0]["top_hit_group"], "tied")
+
+    def test_adaptive_medians_keep_weak_close_hits_out_of_baseline(self):
+        self.assertEqual([adaptive_hit_count(n) for n in (0, 1, 2, 3, 10, 25, 77, 100)],
+                         [0, 0, 2, 2, 5, 5, 9, 10])
+        best = defaultdict(dict)
+        close = tax_key(self.qt, "genus")
+        donor = tax_key(self.taxa["d1"], "genus")
+        for group, taxon, bitscores in (
+                ("close", close, [495, 485, 435, 320, 300, 290, 250, 200, 190]),
+                ("distal", donor, [420, 410, 400]),
+                ("distal", tax_key(self.taxa["d3"], "genus"), [480])):
+            for bits in bitscores:
+                best["q1"][bits] = dict(group=group, donor_key=taxon, bitscore=bits)
+        args = ([gene(1)], best, defaultdict(Counter), {"q1": 500}, self.taxa, self.qt)
+        legacy, _ = score_genes(*args)
+        adaptive, summaries = score_genes(*args, score_method="adaptive")
+        row = adaptive[0]
+        self.assertEqual(inheritance_call(legacy[0], .15, 3), "hgt_candidate")
+        self.assertEqual(inheritance_call(row, .15, 3), "vertical_compatible")
+        self.assertEqual((row["close_scored_species"], row["close_hit_species"]), (5, 9))
+        self.assertEqual((row["donor_scored_species"], row["donor_species"]), (2, 3))
+        self.assertEqual(row["close_median_bitscore"], 435)
+        self.assertEqual(row["donor_median_bitscore"], 415)
+        self.assertEqual(next(s for s in summaries if s["group"] == "close")["median_bitscore"], 300)
 
     def test_orf_prediction_keeps_ambiguous_evidence_unresolved(self):
         good = dict(orf_score=-.2, close_hit_species=3, eligible_for_window=True, top_hit_group="close")
@@ -151,8 +175,17 @@ class DefaultTests(unittest.TestCase):
                                  "--query-genome", "GCA_1.1", "--out", "run"])
         validate(a)
         self.assertEqual(a.close_rank, "genus")
+        self.assertEqual(a.score_method, "adaptive")
+        self.assertEqual((a.min_query_cover, a.min_subject_cover), (.6, .6))
         self.assertEqual(a.window, 5)
         self.assertEqual(a.max_target_seqs, 0)
+
+    def test_legacy_method_and_explicit_coverage(self):
+        a = parser().parse_args(["analyze", "--hits", "hits.tsv", "--self-hits", "self.tsv",
+                                 "--genes", "genes.tsv", "--taxonomy", "tax.tsv", "--query-genome", "GCA_1.1",
+                                 "--out", "run", "--score-method", "all-hits", "--min-query-cover", "0.7"])
+        validate(a)
+        self.assertEqual((a.min_query_cover, a.min_subject_cover), (.7, .5))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table
 
 
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
+    parameters = manifest["parameters"]
+    adaptive = parameters.get("score_method") == "adaptive"
+    scored_species_fields = {"close_hit_species": "close_scored_species", "donor_species": "donor_scored_species"}
     fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
               "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
               "window_donor_agreement", "top_hit_pident", "top_hit_qcov", "top_hit_scov", "top_hit_quality", "quality_status", "flags"]
@@ -21,14 +24,18 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     plotted_orfs = set(distances.get("orf_ids", []))
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
-    parameters = manifest["parameters"]
+    if adaptive:
+        headings[10:12] = ["Close used / valid", "Distal used / valid"]
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
     for r in scores:
         values = []
         for f in fields:
             v = r.get(f)
-            values.append("NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v))
+            display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
+            if adaptive and f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
+                display = f"{r[scored_species_fields[f]]} / {display}"
+            values.append(display)
         orf = r["orf_id"]
         links = []
         encoded_orf = quote(orf, safe="")
@@ -45,11 +52,22 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
                          links={1: links} if links else {}, zoom=zoom))
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
+    median_criteria = ""
+    if adaptive:
+        query_cover = parameters["min_query_cover"]
+        subject_cover = parameters["min_subject_cover"]
+        median_criteria = (
+            f"<p>Scoring uses one best hit per species with at least {query_cover:.0%} query and "
+            f"{subject_cover:.0%} subject coverage. Each group is scored by the median of its top k "
+            "bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
+            "<p>Close used / valid gives k / N for the close group. Distal used / valid gives k / N "
+            "for the selected candidate taxon.</p>"
+        )
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p></details>'''
+<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>{median_criteria}</details>'''
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]
@@ -77,6 +95,12 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         resources = '<p>' + ' · '.join(f'<a href="{html.escape(href, quote=True)}">{text}</a>'
                                       for href, text in resource_links) + '</p>'
     plot_count = f'<div><b>{len(plotted_orfs):,}</b>ORFs with branch-length plots</div>' if distances else ''
+    summary = ""
+    comparison = manifest.get("score_comparison")
+    if comparison:
+        summary = (f'<p><strong>HGT candidates</strong> · {comparison["previous_hgt"]:,} → {comparison["updated_hgt"]:,}'
+                   f' · {comparison["retained_hgt"]:,} retained · {comparison["removed_hgt"]:,} dropped'
+                   f' · {comparison["new_hgt"]:,} newly selected</p>')
     genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
@@ -93,7 +117,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <p><strong>Reference database</strong> · ''' + label + '''</p>
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
 <p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + '''</p>
-''' + resources + '''
+''' + summary + resources + '''
 <h2 id="gene-list">Genes</h2><p>Select a gene name to view its sequence coordinates and 1 kb on either side.</p>''' + criteria + gene_table + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
