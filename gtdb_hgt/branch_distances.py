@@ -1,0 +1,234 @@
+"""Compare query-to-tip distances from saved species and gene trees."""
+
+from __future__ import annotations
+
+import csv
+import html
+import json
+import math
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
+
+from Bio import Phylo
+
+from .io import RANKS, canonical_accession, digest, lineage
+
+GENUS_INDEX = RANKS.index("genus")
+ORFS_PER_PAGE = 100
+
+
+def read_tree(path):
+    tree = Phylo.read(path, "newick")
+    tips = {}
+    for node in tree.get_terminals():
+        if not node.name or node.name in tips:
+            raise ValueError(f"{path}: every tree tip must have a unique, nonempty name")
+        tips[node.name] = node
+    for node in tree.find_clades():
+        if node is tree.root:
+            continue
+        size = node.branch_length
+        if size is None or not math.isfinite(size) or size < 0:
+            raise ValueError(f"{path}: branch lengths must be finite, nonnegative numbers")
+    return tree, tips
+
+
+def distances_from_query(tree, tips, query):
+    if query not in tips:
+        raise ValueError(f"Query tip {query!r} is missing")
+    path = set(tree.get_path(tips[query]))
+    distances = {tree.root: sum(node.branch_length for node in path)}
+    for node in tree.find_clades(order="preorder"):
+        for child in node.clades:
+            increment = -child.branch_length if child in path else child.branch_length
+            distances[child] = max(0.0, distances[node] + increment)
+    return {label: 0.0 if label == query else distances[node] for label, node in tips.items()}
+
+
+def read_tips(path, orf, taxonomies):
+    metadata, queries = {}, set()
+    if not path.is_file():
+        return metadata, queries
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        records = csv.DictReader(handle, delimiter="\t")
+        if not records.fieldnames or not ({"tip_id", "a"} & set(records.fieldnames)):
+            raise ValueError(f"{path}: tips.tsv needs tip_id (or a for earlier HGT analyses)")
+        for row in records:
+            tip = (row.get("tip_id") or row.get("a") or "").strip()
+            if not tip or tip in metadata:
+                raise ValueError(f"{path}: duplicate or empty tip ID {tip!r}")
+            genome = (row.get("genome_id") or row.get("genome") or tip).strip()
+            tax = (row.get("gtdb_taxonomy") or row.get("taxonomy") or "").strip()
+            taxa = lineage(tax) if tax else taxonomies.get(canonical_accession(genome), {})
+            value = row.get("bitscore") or row.get("bits") or ""
+            try:
+                score = float(value)
+            except ValueError:
+                score = 0.0
+            bitscore = score if math.isfinite(score) and score > 0 else None
+            metadata[tip] = (genome, taxa, bitscore)
+            if (row.get("role") or "").strip().lower() == "query" or row.get("subject") == orf:
+                queries.add(tip)
+    return metadata, queries
+
+
+def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
+    orf = folder.name
+    gene_path = next((folder / name for name in ("gene.nwk", "full.fasttree.nwk")
+                      if (folder / name).is_file()), None)
+    if gene_path is None:
+        raise ValueError(f"{orf}: gene.nwk or full.fasttree.nwk is missing")
+    if shared_host:
+        host, host_tips, host_hash, host_cache = shared_host
+    else:
+        host_path = next((folder / name for name in ("host.nwk", "full.host.nwk")
+                          if (folder / name).is_file()), None)
+        if host_path is None:
+            raise ValueError(f"{orf}: host.nwk or full.host.nwk is missing")
+        host, host_tips = read_tree(host_path)
+        host_hash, host_cache = digest(host_path), {}
+    gene, gene_tips = read_tree(gene_path)
+    shared = host_tips.keys() & gene_tips.keys()
+    tip_path = folder / "tips.tsv"
+    metadata, candidates = read_tips(tip_path, orf, taxonomies)
+    if not query_tip and not candidates and orf in shared:
+        candidates.add(orf)
+    if not query_tip and len(candidates) != 1:
+        raise ValueError(f"{orf}: identify the query with role=query in tips.tsv or --query-tip")
+    query = query_tip or next(iter(candidates))
+    if query not in shared:
+        raise ValueError(f"{orf}: query tip {query!r} must be present in both trees")
+    if len(shared) < 2:
+        raise ValueError(f"{orf}: no reference tips are shared by the two trees")
+    if focus is not None and (focus not in shared or focus == query):
+        raise ValueError(f"{orf}: focal tip {focus!r} must be a shared reference tip")
+    if query not in host_cache:
+        host_cache.clear()
+        host_cache[query] = distances_from_query(host, host_tips, query)
+    x = host_cache[query]
+    y = distances_from_query(gene, gene_tips, query)
+    points = []
+    for tip in sorted(shared):
+        genome, tax, bitscore = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None))
+        points.append(dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS],
+                           host=x[tip], gene=y[tip], bitscore=bitscore))
+    focus_source = "manual" if focus is not None else None
+    query_genus = next(point for point in points if point["tip"] == query)["taxonomy"][GENUS_INDEX]
+    if focus is None and query_genus:
+        other_genera = (point for point in points if point["bitscore"] is not None
+                       and point["taxonomy"][GENUS_INDEX] not in ("", query_genus))
+        best_hit = max(other_genera, key=lambda point: point["bitscore"], default=None)
+        if best_hit is not None:
+            focus, focus_source = best_hit["tip"], "top_intergenus_bitscore"
+    label = labels.get(orf, {})
+    return dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
+                query=query, focus=focus, focus_source=focus_source, points=points,
+                host_tips=len(host_tips), gene_tips=len(gene_tips),
+                host_sha256=host_hash, gene_sha256=digest(gene_path),
+                tips_sha256=digest(tip_path) if tip_path.is_file() else None)
+
+
+def parse_focal_points(values):
+    result = {}
+    for value in values or ():
+        orf, _, tip = value.partition("=")
+        if not orf or not tip or orf in result:
+            raise ValueError("Use --focus ORF=TIP once per ORF")
+        result[orf] = tip
+    return result
+
+
+def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=None,
+                          focus=None, taxonomies=None, labels=None, status_href=None):
+    """Render all saved tree pairs by default; a selection can be given by ORF ID."""
+    root, out = Path(root), Path(out)
+    if out.exists() and any(out.iterdir()):
+        raise ValueError("Branch distance output must be empty")
+    if not root.is_dir():
+        raise ValueError(f"Phylogeny directory does not exist: {root}")
+    focus, taxonomies, labels = focus or {}, taxonomies or {}, labels or {}
+    files = [p for p in sorted(root.iterdir()) if p.is_dir()
+             and any((p / name).is_file() for name in ("gene.nwk", "full.fasttree.nwk"))]
+    folders = {p.name: p for p in files}
+    selected = list(dict.fromkeys(orfs or folders))
+    if not selected or set(selected) - folders.keys():
+        missing = sorted(set(selected) - folders.keys())
+        raise ValueError(f"No input tree pair found for {', '.join(missing) or root}")
+    if set(focus) - set(selected):
+        raise ValueError("Each --focus ORF must be included in the plot selection")
+    shared_host = (*read_tree(host_tree), digest(Path(host_tree)), {}) if host_tree else None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent) as tmp:
+        staged = Path(tmp) / "plots"
+        summary = write_plot_pages(staged, selected, folders, shared_host, query_tip, focus, taxonomies, labels, status_href)
+        if out.is_dir():
+            out.rmdir()
+        staged.rename(out)
+    return summary
+
+
+def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxonomies, labels, status_href):
+    template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
+    js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
+    out.mkdir()
+    paged = len(selected) > ORFS_PER_PAGE
+    if paged:
+        (out / "pages").mkdir()
+    summary = dict(orfs=len(selected), orf_ids=selected, shared_reference_tips=0)
+    pages = {}
+    status_link = ''
+    if status_href:
+        status_link = f'<p><a href="{html.escape(status_href, quote=True)}">全ORFの作図状況（TSV）</a></p>'
+    with (out / "branch_distances.json").open("w", encoding="utf-8") as detail:
+        detail.write('{"ranks": ' + json.dumps(RANKS) + ', "entries": [\n')
+        for offset in range(0, len(selected), ORFS_PER_PAGE):
+            subset = selected[offset:offset + ORFS_PER_PAGE]
+            entries = [read_pair(folders[orf], shared_host, query_tip, focus.get(orf), taxonomies, labels)
+                       for orf in subset]
+            summary["shared_reference_tips"] += sum(len(entry["points"]) - 1 for entry in entries)
+            if offset:
+                detail.write(',\n')
+            detail.write(',\n'.join(json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in entries))
+            path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
+            if paged:
+                pages.update(dict.fromkeys(subset, path))
+            payload = json.dumps(dict(ranks=RANKS, entries=entries), ensure_ascii=False, allow_nan=False)
+            payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
+            nav = '<p><a href="../index.html">遺伝子一覧に戻る</a></p>' if paged else status_link
+            replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "NAV": nav}
+            page = re.sub(r"/\* (DATA|SCRIPT|NAV) \*/", lambda match: replacements[match[1]], template)
+            (out / path).write_text(page, encoding="utf-8")
+        if paged:
+            summary["orf_pages"] = pages
+        detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
+    if paged:
+        write_plot_index(out / "index.html", selected, pages, labels, status_link)
+    return summary
+
+
+def write_plot_index(path, orfs, pages, labels, status_link):
+    rows = []
+    for orf in orfs:
+        label = labels.get(orf, {})
+        name = label.get("gene") or label.get("product") or ""
+        rows.append(f'<li><a href="{pages[orf]}?orf={quote(orf, safe="")}">{html.escape(orf)}</a> '
+                    f'{html.escape(name)}</li>')
+    page = f'''<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>遺伝子ごとの枝長比較</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:940px;margin:32px auto;padding:0 18px}} a{{color:#175976}} input{{font:inherit;padding:6px}}</style>
+<h1>遺伝子ごとの枝長比較</h1><p>{len(orfs):,} 遺伝子の散布図</p>{status_link}
+<label>遺伝子名・ORF IDで検索 <input id="search" type="search"></label>
+<p id="count" aria-live="polite"></p><ul id="orfs">{''.join(rows)}</ul>
+<script>
+const rows = [...document.querySelectorAll('#orfs li')];
+const search = document.getElementById('search');
+search.oninput = () => {{
+  const query = search.value.trim().toLowerCase();
+  let count = 0;
+  for (const row of rows) {{ row.hidden = !row.textContent.toLowerCase().includes(query); if (!row.hidden) count++; }}
+  document.getElementById('count').textContent = `${{count.toLocaleString()}} 遺伝子を表示`;
+}};
+search.oninput();
+</script></html>'''
+    path.write_text(page, encoding="utf-8")

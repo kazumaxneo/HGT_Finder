@@ -1,6 +1,6 @@
 # HGT_Finder
 
-**GTDBの分類とDIAMONDのタンパク質ヒットを使い、遺伝子と連続領域のHGT候補を探索するツールです。** ORFごとの類似性スコア、既定で5 ORFの移動平均、候補領域、オフラインで動くレポートとサンキープロットを出力します。現在は **0.1.4** です。
+**GTDBの分類とDIAMONDのタンパク質ヒットを使い、遺伝子と連続領域のHGT候補を探索するツールです。** ORFごとの類似性スコア、既定で5 ORFの移動平均、候補領域、オフラインで動くレポートを出力します。**0.1.5** では、宿主の系統樹を使って各ORFの枝長を比較できます。
 
 近縁の境界を門・綱・目・科・属から指定できます。サンキープロットは一つのHTML内で5階層をボタンで切り替え、contig・座標・候補領域で絞り込めます。
 
@@ -189,6 +189,58 @@ HGT_Finder sankey \
 
 LKSZ1のnif例はcontig_1の291,513–313,504 bp、27 ORFです。公開図でこの座標を指定できます。品質0.5以上25 ORF、低品質1、有効ヒットなし1です。属では13が別属へ割り当てられ、同点5、支持不足7で、宿主属への割り当ては0です。門では品質を満たす25 ORFが宿主と同じCyanobacteriotaにまとまります。同じ門への割り当てはHGTの否定を意味しません。
 
+## 宿主樹と遺伝子樹の枝長比較
+
+### 全ORFの遺伝子樹を作って可視化する
+
+`run` に宿主のNewick系統樹と `build-db` が出力した `proteins.faa` を渡すと、全ORFを対象に遺伝子樹を作り、メインレポートの各ORFから枝長散布図を開けます。DIAMOND、MAFFT、FastTreeが必要です。宿主樹の末端名は参照DBのゲノムIDと揃えます。クエリも宿主樹に含めます。
+
+~~~sh
+HGT_Finder run --genbank query.gbk --db db/proteins.dmnd --taxonomy db/taxonomy.tsv --query-genome GCF_000000000.1 --host-tree host.nwk --reference-faa db/proteins.faa --tree-jobs 8 --out run
+~~~
+
+検索済みの `run` から作図するには、次のコマンドを使います。以前の実行結果にクエリのゲノムIDが記録されていない場合は `--query-tip` を、翻訳済みのFASTAを別の場所に置いた場合は `--query-faa` を指定します。`analyze` でも `--query-faa`、`--host-tree` と `--reference-faa` を指定すれば同じ作図を行います。
+
+~~~sh
+HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_000000000.1 --reference-faa db/proteins.faa --tree-jobs 8 --out plots
+~~~
+
+種ごとの保存済み最上位ヒットから、両配列のアラインメント区間が80%以上を覆う参照を選び、逆検索で元のORFが一意に最上位になるものを残します。各遺伝子について、近縁種・別属の高スコア参照・属の多様性を考慮して最大48種を選び、MAFFTとFastTreeで探索用のタンパク質系統樹を作ります。これらの樹は枝長の比較に使います。枝支持値を使う検証は別途行います。参照上限は `--tree-max-refs`、両配列のカバレッジは `--tree-min-coverage` で調整できます。
+
+`branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
+
+### 保存済みの遺伝子樹を可視化する
+
+`run` または `analyze` に `--phylogeny-dir` を渡すと、対応するORFの散布図を既定で作成します。メインレポートの各ORFにある「枝長比較」から開けます。系統樹はNewickで用意します。
+
+~~~text
+trees/
+  orf_1/
+    host.nwk
+    gene.nwk
+    tips.tsv
+  orf_2/
+    host.nwk
+    gene.nwk
+    tips.tsv
+~~~
+
+横軸は宿主樹、縦軸は遺伝子樹のパトリスティック距離です。両方の樹にある共通の末端を使い、クエリから各参照までの枝長を足します。宿主樹を共通化する場合は `--host-tree` を指定します。以前の解析で用いた `full.host.nwk` と `full.fasttree.nwk` も読み込めます。
+
+`tips.tsv` は `tip_id`、`genome_id`、`gtdb_taxonomy`、`role`、`bitscore` のタブ区切り表です。必須列は `tip_id` です。`role` の `query` でクエリを指定できます。すべての樹で同じクエリ末端名を使う場合は `--query-tip` でも指定できます。以前の `a`、`genome`、`taxonomy`、`subject`、`bits` 形式にも対応し、`subject` がORF IDと一致する行をクエリとして扱います。分類表を外部に置く場合は、`--taxonomy` で `genome_id` に対応するGTDB分類を補えます。
+
+保存済みの樹だけで可視化することもできます。
+
+~~~sh
+HGT_Finder branch-distances --phylogeny-dir trees --scores run/orf_scores.tsv --out distance_plots
+~~~
+
+既定では樹が揃った全ORFを読み込みます。対象を指定する場合は `--orf-id` を繰り返します。両方の樹にあり、クエリと異なる属に分類された参照のうち、ビットスコア最高の1点を既定で丸囲みします。同点は末端IDの昇順で選びます。`--focus orf_1=tip_A` で初期の注目点を指定できます。`--scores` は遺伝子名と産物名を表示するための任意入力です。
+
+オフラインの `index.html` では、色分けを属・科などに変更し、参照分類群や横軸の表示範囲を絞れます。縦軸は遺伝子距離、観測値と近似値との差、観測値と近似値の比を切り替えられます。表示中の図はSVG、点と距離はTSVで保存できます。
+
+近似線は原点を通り、傾きには注目点を除いた参照の「遺伝子距離 ÷ 宿主距離」の中央値を使います。正の宿主距離を持つ比較点が3件以上あるときに表示し、実測範囲外は破線で示します。同属の参照を持たない遺伝子の比較にも使えます。近似からのずれは探索の指標で、候補の評価には樹の支持やオルソログの対応も必要です。
+
 ## ORFごとの分類群別ヒット分布（0.1.3追加）
 
 各ORFについて、**横軸がbit score、縦軸がGTDB参照種数のヒストグラム**を、選択した分類群ごとに色分けして重ねます。各参照種の最良ヒットを1回ずつ数え、門・綱・目・科・属を切り替えられます。比較したい分類群をチェックリストから個別に選べます。全分類群・全階級で共通の区間幅と横軸範囲を使い、重ね描きでは縦軸も共通です。分類群ごとのパネル表示にも切り替えられ、その場合は縦軸の範囲がパネルごとに異なります。ビン数は画面で1–200に変更できます（初期値30）。区間は下端を含み上端を含まず、最終区間のみ上端も含みます。
@@ -259,6 +311,8 @@ HGT_Finder run \
 | `hit_distributions/orf_*.html` | 分類群別ヒストグラム・支持数と5階層切り替え |
 | `hit_distributions/orf_*_hits.tsv` | 各参照種の最良ヒットと品質指標 |
 | `hit_distributions/orf_*_summary.tsv` | 全5階層の分布集計（品質で絞る前） |
+| `gene_phylogenies/branch_distances/index.html` | 全ORFの遺伝子樹を作る場合の枝長比較 |
+| `gene_phylogenies/orf_status.tsv` | 全ORFの作図状況と、作図できなかった場合の理由 |
 
 生ヒットはgzip、種単位の集計はSQLiteに保存し、生ヒット全体をRAMへ載せません。`raw_orf_score`は品質条件適用前のスコアです。`top_hit_*`、`donor_top_hit_quality`、`quality_status`に根拠を記録します。
 
@@ -329,6 +383,6 @@ python -m unittest discover -s tests -v
 
 35件のPythonテストで、種単位の重複除去、SQLiteとメモリ集計の一致、近縁範囲、未検出、window境界、品質0.5の境界、監査照合、品質下限変更時の分類復元、種別点の復元、中央値、旧SQLite対応、レポートからのリンクを確認しています。公開HTMLはNodeで5階層の票数保存、分布集計とPythonの一致、生成されたクリックハンドラー、絞り込み、保存名、JavaScript構文を検証しています。実ブラウザーのレイアウトと操作は未検証です。
 
-0.1.4は類似性に基づく候補探索版です。オルソロジー推定、遺伝子樹と種樹の照合、転移方向の推定、GUNCの汚染判定は実装していません。nifH類縁タンパク質やパラログなどは、注釈・遺伝子系統・周辺遺伝子を併せて評価してください。
+スコアは類似性に基づく候補探索用です。遺伝子樹の枝長比較では、逆検索でも元のORFを指す相同配列を使います。HGTの評価には遺伝子樹の分岐と支持、パラログ、遺伝子近傍の確認も必要です。
 
 参考：[GTDB R232代表ゲノム配布](https://data.gtdb.ecogenomic.org/releases/release232/232.0/genomic_files_reps/)、[DIAMOND公式コマンド説明](https://github.com/bbuchfink/diamond/wiki/3.-Command-line-options)、[WAAFLE](https://github.com/biobakery/waafle)。

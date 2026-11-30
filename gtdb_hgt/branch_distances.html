@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HGT_Finder · 系統樹の枝長比較</title>
+<style>
+:root{color-scheme:light;--ink:#192c37;--muted:#47616d;--line:#ccd9dd;--focus:#a64431}
+body{margin:0;background:#fff;color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1110px;margin:auto;padding:30px 20px}h1{margin:0;font-size:clamp(24px,4vw,36px)}
+p{margin:8px 0 16px}.hint,#details{color:var(--muted)}
+.controls{display:flex;align-items:end;flex-wrap:wrap;gap:14px 22px;margin:18px 0}
+.controls label{display:flex;flex-direction:column;gap:3px;font-size:13px}
+.controls .check{display:flex;flex-direction:row;align-items:center;gap:4px;padding:5px 0}
+select,input,button{font:inherit;color:inherit}
+select,input[type=number]{border:1px solid var(--line);border-radius:3px;background:white;padding:5px 7px;max-width:100%}
+input[type=number]{width:95px}select#gene{max-width:min(560px,85vw)}
+.links{display:flex;flex-wrap:wrap;gap:20px}.links button{border:0;padding:0;background:none;color:#175976;text-decoration:underline;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #286b92;outline-offset:3px}
+.plot{border-top:1px solid var(--line);overflow:auto}svg{display:block;width:100%;height:auto;min-width:540px}
+svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body><main>
+<h1>系統樹の枝長比較</h1>
+/* NAV */
+<p class="hint">同じクエリから各参照配列までの枝長を、宿主樹と遺伝子樹で比較します。</p>
+<div class="controls">
+  <label>遺伝子<select id="gene"></select></label>
+  <label>色分け<select id="rank"></select></label>
+  <label>縦軸<select id="metric"><option value="gene">遺伝子樹の距離</option><option value="residual">残差（観測 − 近似）</option><option value="ratio">比（観測 ÷ 近似）</option></select></label>
+</div>
+<div class="controls">
+  <label>注目する参照<select id="focus"></select></label>
+  <label>表示する分類群<select id="taxon"></select></label>
+  <label>横軸の上限<input id="xmax" type="number" min="0" step="any" placeholder="全距離"></label>
+  <label class="check"><input id="fit" type="checkbox" checked>近似線</label>
+</div>
+<p id="stats" aria-live="polite"></p>
+<p id="details" aria-live="polite"></p>
+<div id="plot" class="plot"></div>
+<div class="links"><button id="svg" type="button">表示中の図をSVG保存</button><button id="tsv" type="button">表示中の点をTSV保存</button></div>
+<p class="hint">ビットスコアがある場合、別属の最上位ヒットを丸で強調します。点を選ぶと強調先を変更できます。</p>
+<p class="hint">近似線の傾きは、注目点を外した各参照の「遺伝子距離 ÷ 宿主距離」の中央値です。実測範囲外は破線です。残差と比は候補を調べる目安です。分類群の表示や拡大で近似の計算対象は変わりません。</p>
+</main>
+<script>
+/* DATA */
+/* SCRIPT */
+</script></body>
+</html>

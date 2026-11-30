@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import shutil
@@ -11,7 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from .branch_distances import parse_focal_points, plot_branch_distances
 from .core import collect_hits, score_genes, self_scores, smooth_and_regions
+from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tsv_write)
 from .report import write_report
@@ -29,6 +32,24 @@ def add_sankey_options(p):
                    help="Relative score gap (default 0.01 = 1%%): flag close alternatives in best-hit mode; ambiguous in median mode")
     p.add_argument("--sankey-max-contigs", type=int, default=20)
     p.add_argument("--sankey-max-taxa", type=int, default=12)
+
+
+def add_phylogeny_options(p, required=False):
+    p.add_argument("--phylogeny-dir", type=Path, required=required,
+                   help="Saved host/gene tree pairs by ORF; generates the branch distance report automatically")
+    p.add_argument("--host-tree", type=Path, help="Optional shared host Newick instead of a host tree per ORF")
+    p.add_argument("--query-tip", help="Query leaf name if tips.tsv does not identify it")
+    p.add_argument("--focus", action="append", metavar="ORF=TIP",
+                   help="Override the automatically highlighted reference tip for this ORF")
+
+
+def add_inference_options(p, *, required=False):
+    p.add_argument("--reference-faa", type=Path, required=required, help="Encoded proteins.faa from build-db")
+    p.add_argument("--tree-jobs", type=int, default=4, help="Maximum concurrent gene tree builds")
+    p.add_argument("--tree-max-refs", type=int, default=48, help="Maximum reference species per gene tree")
+    p.add_argument("--tree-min-coverage", type=float, default=.8, help="Minimum query and reference span coverage")
+    p.add_argument("--mafft", default="mafft", help="MAFFT executable")
+    p.add_argument("--fasttree", default="FastTree", help="FastTree executable")
 
 
 def add_analysis(p):
@@ -63,6 +84,7 @@ def add_analysis(p):
     p.add_argument("--distribution-orf", action="append", help="Generate a distribution only for this ORF; repeat for multiple ORFs")
     p.add_argument("--distribution-rank", choices=DISPLAY_RANKS, default="genus")
     p.add_argument("--distribution-max-taxa", type=int, default=12)
+    add_phylogeny_options(p)
 
 
 def add_search(p):
@@ -98,8 +120,11 @@ def parser():
     ana.add_argument("--self-hits", required=True, type=Path)
     ana.add_argument("--genes", required=True, type=Path)
     ana.add_argument("--out", required=True, type=Path)
+    ana.add_argument("--query-faa", type=Path, help="Translated ORFs for gene tree inference")
+    ana.add_argument("--diamond", default="diamond")
     ana.add_argument("--assume-unlimited-hits", action="store_true", help="Explicit attestation for external hit files without search manifest")
     add_analysis(ana)
+    add_inference_options(ana)
     run = commands.add_parser("run", help="Complete local workflow from GenBank or FAA + genes TSV")
     q = run.add_mutually_exclusive_group(required=True)
     q.add_argument("--genbank", type=Path)
@@ -109,6 +134,7 @@ def parser():
     run.add_argument("--out", type=Path, required=True)
     add_search(run)
     add_analysis(run)
+    add_inference_options(run)
     plot = commands.add_parser("sankey", help="Replot saved genus summaries without rerunning searches or HGT scores")
     plot.add_argument("--run-dir", required=True, type=Path)
     plot.add_argument("--out", required=True, type=Path)
@@ -128,10 +154,42 @@ def parser():
     dist.add_argument("--rank", dest="distribution_rank", choices=DISPLAY_RANKS, default="genus")
     dist.add_argument("--max-taxa", dest="distribution_max_taxa", type=int, default=12)
     dist.add_argument("--min-hit-quality", type=float, default=.5, help="Quality marking/filter threshold (default .5); all comparison points shown initially")
+    phylo = commands.add_parser("branch-distances", help="Compare saved host and gene tree branch lengths in an offline report")
+    add_phylogeny_options(phylo, required=True)
+    phylo.add_argument("--out", type=Path, required=True)
+    phylo.add_argument("--orf-id", action="append", help="Select an ORF; default plots all available tree pairs")
+    phylo.add_argument("--taxonomy", type=Path, help="Fallback GTDB taxonomy for tree tips")
+    phylo.add_argument("--scores", type=Path, help="Optional orf_scores.tsv for gene and product labels")
+    infer = commands.add_parser("infer-phylogenies", help="Build and plot gene trees across a completed run")
+    infer.add_argument("--run-dir", required=True, type=Path)
+    infer.add_argument("--out", required=True, type=Path)
+    infer.add_argument("--host-tree", required=True, type=Path)
+    infer.add_argument("--query-tip", help="Query genome's host-tree tip, required if absent from the run record")
+    infer.add_argument("--query-faa", type=Path, help="Translated ORFs; defaults to run-dir/input/query.faa")
+    infer.add_argument("--diamond", default="diamond")
+    add_inference_options(infer, required=True)
     return p
 
 
 def validate(a):
+    infer = bool(getattr(a, "reference_faa", None))
+    if hasattr(a, "phylogeny_dir"):
+        if infer and a.phylogeny_dir:
+            raise ValueError("Choose either --reference-faa for inference or --phylogeny-dir for existing trees")
+        if not a.phylogeny_dir and not infer and (a.host_tree or a.query_tip or a.focus):
+            raise ValueError("--host-tree, --query-tip and --focus require --phylogeny-dir or --reference-faa")
+        if a.phylogeny_dir and not a.phylogeny_dir.is_dir():
+            raise ValueError("--phylogeny-dir must be an existing directory")
+        if a.host_tree and not a.host_tree.is_file():
+            raise ValueError("--host-tree must be an existing Newick file")
+        a.focal_points = parse_focal_points(a.focus)
+    if infer:
+        if not a.host_tree or not a.host_tree.is_file() or not a.reference_faa.is_file():
+            raise ValueError("Gene tree inference needs existing --host-tree and --reference-faa files")
+        if a.command == "analyze" and (not a.query_faa or not a.query_faa.is_file()):
+            raise ValueError("Gene tree inference with analyze needs --query-faa")
+        if a.tree_jobs < 1 or a.tree_max_refs < 4 or not 0 < a.tree_min_coverage <= 1:
+            raise ValueError("Require positive --tree-jobs, --tree-max-refs >= 4 and coverage in (0, 1]")
     if hasattr(a, "distribution_max_taxa") and a.distribution_max_taxa < 1:
         raise ValueError("Distribution display limit must be positive")
     if hasattr(a, "min_hit_quality") and (not math.isfinite(a.min_hit_quality) or not 0 <= a.min_hit_quality <= 1):
@@ -215,7 +273,7 @@ def analyze(a, folder: Path):
     parameters = {k: getattr(a, k) for k in ("close_rank", "donor_rank", "self_exclude_rank", "min_close_species", "min_donor_species", "min_query_cover", "min_subject_cover", "min_hit_quality", "evalue", "window", "min_valid", "max_gap_bp", "threshold", "min_region_orfs")}
     parameters["missing_close"] = missing_policy
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),
-                "database_label": a.database_label, "query_taxonomy": query_tax,
+                "database_label": a.database_label, "query_taxonomy": query_tax, "query_genome": a.query_genome,
                 "parameters": parameters, "warnings": warnings, "search": provenance,
                 "score_definition": "(best-supported distal taxon median bit score - close species median bit score) / query self bit score",
                 "quality_definition": "protein adaptation of WAAFLE: (pident / 100) * qcov * scov; no contig-end correction or multi-hit per-site merging; provisional floor on top bit-score hit, also donor-bin top hit for positive ORF scores; comparison hits retained",
@@ -246,12 +304,64 @@ def analyze(a, folder: Path):
                                       distribution_orfs=manifest["hit_distributions"]["orf_ids"])
         rows_by_rank = {rank: attach_regions(values, scored, regions) for rank, values in assignments.items()}
         write_sankey(folder, rows_by_rank[a.sankey_rank], manifest, regions, rows_by_rank)
+    if a.reference_faa:
+        dump_json(folder / "run.json", manifest)
+        labels = {r["orf_id"]: r for r in scored}
+        manifest["branch_distances"] = infer_and_plot(a, folder, folder / "gene_phylogenies", labels, report_root=folder)
+    elif a.phylogeny_dir:
+        available = {r["orf_id"]: r for r in scored}
+        selected = [orf for orf in available if (a.phylogeny_dir / orf).parent == a.phylogeny_dir
+                    and any((a.phylogeny_dir / orf / n).is_file() for n in ("gene.nwk", "full.fasttree.nwk"))]
+        if not selected:
+            raise ValueError("No saved phylogenies match the run's ORF IDs")
+        branch_report = plot_branch_distances(a.phylogeny_dir, folder / "branch_distances",
+                                               host_tree=a.host_tree, query_tip=a.query_tip,
+                                               orfs=selected, focus=a.focal_points, taxonomies=taxa,
+                                               labels=available)
+        manifest["branch_distances"] = dict(index="branch_distances/index.html", **branch_report)
     dump_json(folder / "run.json", manifest)
     write_report(folder / "report.html", scored, regions, manifest)
     for warning in warnings:
         print("WARNING: " + warning, file=sys.stderr)
     print(json.dumps(manifest["counts"], ensure_ascii=False))
     print("Report: " + str((folder / "report.html").resolve()))
+
+
+def read_score_labels(path):
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        table = csv.DictReader(handle, delimiter="\t")
+        if not table.fieldnames or "orf_id" not in table.fieldnames:
+            raise ValueError(f"{path}: expected an orf_id column")
+        labels = {}
+        for row in table:
+            orf = row["orf_id"]
+            if not orf or orf in labels:
+                raise ValueError(f"{path}: ORF IDs must be unique and nonempty")
+            labels[orf] = row
+        return labels
+
+
+def infer_and_plot(a, run_dir, out, labels, *, report_root=None):
+    if not labels:
+        raise ValueError("Gene tree inference needs a run with at least one ORF")
+    report_root = report_root or out
+    query_faa = a.query_faa or run_dir / "input/query.faa"
+    trees, selected = infer_gene_phylogenies(
+        run_dir, query_faa, a.reference_faa, a.host_tree, out, labels,
+        query_tip=a.query_tip or getattr(a, "query_genome", None), jobs=a.tree_jobs,
+        max_refs=a.tree_max_refs, coverage=a.tree_min_coverage, diamond=a.diamond,
+        mafft=a.mafft, fasttree=a.fasttree,
+    )
+    summary = dict(orfs=0, orf_ids=[])
+    if selected:
+        plotted = set(selected)
+        focus = {orf: tip for orf, tip in getattr(a, "focal_points", {}).items() if orf in plotted}
+        summary = plot_branch_distances(trees, out / "branch_distances", host_tree=a.host_tree,
+                                        orfs=selected, focus=focus, labels=labels, status_href="../orf_status.tsv")
+        summary["index"] = (out / "branch_distances/index.html").relative_to(report_root).as_posix()
+    summary["status_tsv"] = (out / "orf_status.tsv").relative_to(report_root).as_posix()
+    summary["input_orfs"] = len(labels)
+    return summary
 
 
 def fresh_output(path: Path):
@@ -288,6 +398,22 @@ def main(argv=None):
                                         a.distribution_max_taxa, a.min_hit_quality, a.taxonomy, a.subject_map)
             print(json.dumps({k: result[k] for k in ("orfs", "species_hits", "search_rerun", "hgt_scores_recomputed")}, ensure_ascii=False))
             print("Distributions: " + str((a.out / "index.html").resolve()))
+        elif a.command == "branch-distances":
+            labels = read_score_labels(a.scores) if a.scores else {}
+            result = plot_branch_distances(a.phylogeny_dir, a.out, host_tree=a.host_tree,
+                                           query_tip=a.query_tip, orfs=a.orf_id, focus=a.focal_points,
+                                           taxonomies=read_taxonomy(a.taxonomy) if a.taxonomy else None,
+                                           labels=labels)
+            print(json.dumps(result, ensure_ascii=False))
+            print("Branch distances: " + str((a.out / "index.html").resolve()))
+        elif a.command == "infer-phylogenies":
+            fresh_output(a.out)
+            result = infer_and_plot(a, a.run_dir, a.out, read_score_labels(a.run_dir / "orf_scores.tsv"))
+            dump_json(a.out / "report_manifest.json", result)
+            print(json.dumps({"input_orfs": result["input_orfs"], "plotted_orfs": result["orfs"]}))
+            if "index" in result:
+                print("Branch distances: " + str((a.out / result["index"]).resolve()))
+            print("ORF status: " + str((a.out / result["status_tsv"]).resolve()))
         elif a.command == "run":
             run_started = time.perf_counter()
             stages = {}
