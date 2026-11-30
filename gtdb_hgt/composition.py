@@ -65,16 +65,19 @@ def contig_composition(seq, sizes=WINDOW_SIZES):
 def composition_tracks(path, scores):
     """Match query contigs by their original IDs and validate coordinate bounds."""
     max_coordinates = {}
+    starts_at_origin = {}
     for row in scores:
         contig = row["contig"]
         max_coordinates[contig] = max(max_coordinates.get(contig, 0), row["end"])
+        if row.get("start") == 1 and row.get("orf_id"):
+            starts_at_origin.setdefault(contig, {})[row["orf_id"]] = row["end"]
     with open_text(path) as handle:
         first = next((line for line in handle if line.strip()), "")
         if not first.startswith((">", "LOCUS")):
             raise ValueError("Query DNA must be in FASTA or GenBank format")
         fmt = "fasta" if first.startswith(">") else "genbank"
         handle.seek(0)
-        contigs = {}
+        contigs, origin_spanning = {}, {}
         for record in SeqIO.parse(handle, fmt):
             name = record.id
             if name not in max_coordinates:
@@ -83,7 +86,22 @@ def composition_tracks(path, scores):
                 raise ValueError(f"Duplicate query DNA contig ID: {name}")
             if len(record.seq) < max_coordinates[name]:
                 raise ValueError(f"Query DNA contig {name} is shorter than the annotated ORF coordinates")
-            contigs[name] = contig_composition(record.seq)
+            entry = contig_composition(record.seq)
+            contigs[name] = entry
+            if record.annotations.get("topology") != "circular":
+                continue
+            entry["circular"] = True
+            candidates = starts_at_origin.get(name, {})
+            for index, feature in enumerate(record.features):
+                if feature.type != "CDS" or feature.location is None or len(feature.location.parts) < 2:
+                    continue
+                qualifiers = feature.qualifiers
+                orf = qualifiers.get("locus_tag", qualifiers.get("protein_id", [f"{name}_{index}"]))[0]
+                if candidates.get(orf) != len(record):
+                    continue
+                parts = sorted((int(part.start) + 1, int(part.end)) for part in feature.location.parts)
+                if parts[0][0] == 1 and parts[-1][1] == len(record):
+                    origin_spanning[orf] = parts
     if not contigs:
         raise ValueError("No contig IDs match between query DNA and the ORF coordinates")
-    return dict(sizes=list(WINDOW_SIZES), contigs=contigs)
+    return dict(sizes=list(WINDOW_SIZES), contigs=contigs, origin_spanning=origin_spanning)

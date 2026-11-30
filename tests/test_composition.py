@@ -2,7 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from Bio import SeqIO
 from Bio.Seq import Seq
+from Bio.SeqFeature import CompoundLocation, SeqFeature, SimpleLocation
+from Bio.SeqRecord import SeqRecord
 
 from gtdb_hgt.composition import composition_tracks, contig_composition
 
@@ -34,3 +37,14 @@ class CompositionTests(unittest.TestCase):
                 composition_tracks(fasta, [dict(contig="ctg", end=1500)])
             with self.assertRaisesRegex(ValueError, "No contig IDs match"):
                 composition_tracks(fasta, [dict(contig="different", end=1200)])
+
+    def test_circular_genbank_retains_origin_spanning_parts_for_zoom(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "query.gb"
+            record = SeqRecord(Seq("AGCT" * 1000), id="ctg", annotations={"molecule_type": "DNA", "topology": "circular"})
+            record.features.append(SeqFeature(CompoundLocation([SimpleLocation(3900, 4000), SimpleLocation(0, 20)]),
+                                              type="CDS", qualifiers={"locus_tag": ["wrapped"]}))
+            SeqIO.write(record, path, "genbank")
+            tracks = composition_tracks(path, [dict(orf_id="wrapped", contig="ctg", start=1, end=4000)])
+            self.assertTrue(tracks["contigs"]["ctg"]["circular"])
+            self.assertEqual(tracks["origin_spanning"]["wrapped"], [(1, 20), (3901, 4000)])

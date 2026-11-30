@@ -16,7 +16,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
               "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
               "window_donor_agreement", "top_hit_pident", "top_hit_qcov", "top_hit_scov", "top_hit_quality", "quality_status", "flags"]
-    headings = ["Prediction", "ORF", "Gene", "Annotation", "Contig", "Start", "End", "ORF score", "Moving average",
+    headings = ["Prediction", "ORF ID", "Gene", "Annotation", "Contig", "Start", "End", "ORF score", "Moving average",
                 "ORFs in window", "Close hit species", "Candidate taxon species", "Candidate taxon",
                 "Taxon agreement", "Top hit identity (%)", "Query coverage", "Subject coverage", "Hit quality", "Quality status", "Flags"]
     rows = []
@@ -41,8 +41,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         links = []
         encoded_orf = quote(orf, safe="")
         if orf in distributed_orfs:
-            links.append([values[0], distributions["index"] + "?orf=" + encoded_orf])
-            values[0] = ""
+            links.append(["Hit distribution", distributions["index"] + "?orf=" + encoded_orf])
         if orf in plotted_orfs:
             page = distances.get("orf_pages", {}).get(orf)
             href = ((Path(distances["index"]).parent / page).as_posix() if page else distances["index"])
@@ -53,9 +52,9 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             links.append(["Gene tree", (Path(distances["index"]).parent / tree_pages[orf]).as_posix()])
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and not (adaptive and f in scored_species_fields)}
-        zoom = 2 if r.get("gene") else 1
+        zoom_columns = [1, 2] if r.get("gene") else [1]
         rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
-                         links={1: links} if links else {}, zoom=zoom, sort_values=sort_values))
+                         links={1: links} if links else {}, zoom_columns=zoom_columns, sort_values=sort_values))
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
     median_criteria = ""
     if adaptive:
@@ -76,9 +75,12 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]
+    origin_spanning = (composition or {}).get("origin_spanning", {})
     for row in compact:
         if row["orf_id"] in chart_exclusions:
             row["chart_excluded"] = True
+        if row["orf_id"] in origin_spanning:
+            row["origin_parts"] = origin_spanning[row["orf_id"]]
     region_rows = ''.join('<tr>' + ''.join('<td>' + html.escape(str(r.get(k, ""))) + '</td>' for k in
                           ("region_id", "contig", "start", "end", "n_orfs", "mean_window_score", "donor_taxon")) + '</tr>' for r in regions)
     options = ''.join('<option>' + html.escape(c) + '</option>' for c in sorted({r["contig"] for r in scores}))
@@ -123,7 +125,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
 <p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + '''</p>
 ''' + summary + resources + '''
-<h2 id="gene-list">Genes</h2><p>Select a column heading to sort, or a gene name to view its sequence coordinates and 1 kb on either side.</p>''' + criteria + gene_table + genome_view + '''
+<h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom to its sequence coordinates and 1 kb on either side. Select a column heading to sort.</p>''' + criteria + gene_table + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
 </html>'''
@@ -136,7 +138,11 @@ def genome_tracks_html(options, orfs, regions, parameters, composition, chart_ex
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
     script = Path(__file__).with_name("report_genome.js").read_text(encoding="utf-8")
-    notes = '<p>See the gene table for CDS features that cross the circular origin.</p>' if chart_exclusions else ''
+    notes = ''
+    if composition and composition.get("origin_spanning"):
+        notes = '<p>Origin-spanning genes open across the circular contig boundary.</p>'
+    elif chart_exclusions:
+        notes = '<p>See the gene table for CDS features that cross the circular origin.</p>'
     window = ''
     extra_tracks = ''
     if composition:

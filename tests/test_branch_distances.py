@@ -79,9 +79,12 @@ class BranchDistanceTests(unittest.TestCase):
             main(["analyze", "--phylogeny-dir", str(folder.parent), "--out", str(output),
                   "--hits", str(base / "hits.tsv"), "--self-hits", str(base / "self.tsv"),
                   "--genes", str(base / "genes.tsv"), "--taxonomy", str(base / "tax.tsv"),
-                  "--query-genome", "Q", "--missing-close", "na"])
+                  "--query-genome", "Q", "--missing-close", "na", "--distribution-orf", "orf1"])
             page = (output / "report.html").read_text(encoding="utf-8")
             self.assertIn('["Branch lengths","branch_distances/index.html?orf=orf1"]', page)
+            self.assertIn('["Hit distribution","hit_distributions/index.html?orf=orf1"]', page)
+            self.assertIn('"cells":["Unknown","orf1",""', page)
+            self.assertIn('"zoom_columns":[1]', page)
             self.assertIn('data-sort-column="0">Prediction', page)
             self.assertIn('data-role="classification"', page)
             self.assertNotIn('data-role="hgt-only"', page)

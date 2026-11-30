@@ -54,12 +54,12 @@
       if (row.classification) tr.dataset.classification = row.classification;
       row.cells.forEach((value, i) => {
         const td = tr.insertCell();
-        if (row.zoom === i) {
+        if (row.zoom_columns?.includes(i)) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'gene-zoom';
           button.dataset.zoomOrf = row.id;
-          button.textContent = value || 'View locus';
+          button.textContent = value;
           button.title = `View ${row.id} and 1 kb on either side`;
           td.append(button);
         } else {

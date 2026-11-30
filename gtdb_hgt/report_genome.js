@@ -2,6 +2,17 @@
   'use strict';
 
   function geneBounds(gene, length) {
+    if (gene.origin_parts) {
+      const parts = gene.origin_parts;
+      // Use the largest gap between CDS parts as the portion outside the locus.
+      let afterGap = 1;
+      for (let i = 2; i < parts.length; i++) {
+        if (parts[i][0] - parts[i - 1][1] > parts[afterGap][0] - parts[afterGap - 1][1]) afterGap = i;
+      }
+      const from = Math.max(1, parts[afterGap][0] - 1000);
+      const to = Math.min(length, parts[afterGap - 1][1] + 1000);
+      return from > to ? [from, to] : [1, length];
+    }
     return [Math.max(1, gene.start - 1000), Math.min(length, gene.end + 1000)];
   }
 
@@ -27,6 +38,7 @@
   const orfsById = new Map(data.orfs.map(orf => [orf.orf_id, orf]));
   const trackElements = [...document.querySelectorAll('[data-genome-track]')];
   const int = n => Math.round(n).toLocaleString('en-US');
+  const genomeBP = bp => bp > view.length ? Math.max(1, bp - view.length) : bp;
   const number = (n, decimals = 3) => Number.isFinite(n) ? n.toFixed(decimals) : 'NA';
   const middle = gene => (gene.start + gene.end) / 2;
   const selectedContig = () => el('contig').value;
@@ -64,7 +76,7 @@
     for (let i = 0; i <= 4; i++) {
       const bp = view.from + (view.to - view.from) * i / 4;
       ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
-      if (width > 430 || i === 0 || i === 4) ctx.fillText(int(bp) + (i === 4 ? ' bp' : ''), x(bp), bottom + 20);
+      if (width > 430 || i === 0 || i === 4) ctx.fillText(int(genomeBP(bp)) + (i === 4 ? ' bp' : ''), x(bp), bottom + 20);
     }
     ctx.save();
     ctx.beginPath();
@@ -75,15 +87,22 @@
 
   function spans(axis) {
     const {ctx, x, top, bottom} = axis;
-    ctx.fillStyle = 'rgba(223, 157, 37, .11)';
-    for (const [contig, start, end] of data.regions) {
-      if (contig === view.contig && start <= view.to && end >= view.from) {
-        ctx.fillRect(x(start), top, Math.max(1, x(end) - x(start)), bottom - top);
+    function shade(start, end) {
+      for (const {from, to, offset} of view.sections) {
+        if (start > to || end < from) continue;
+        const left = x(Math.max(start, from) + offset);
+        const right = x(Math.min(end, to) + offset);
+        ctx.fillRect(left, top, Math.max(1, right - left), bottom - top);
       }
     }
-    if (selected?.contig === view.contig && !selected.chart_excluded) {
+    ctx.fillStyle = 'rgba(223, 157, 37, .11)';
+    for (const [contig, start, end] of data.regions) {
+      if (contig === view.contig) shade(start, end);
+    }
+    if (selected?.contig === view.contig) {
       ctx.fillStyle = 'rgba(41, 96, 155, .15)';
-      ctx.fillRect(x(selected.start), top, Math.max(1, x(selected.end) - x(selected.start)), bottom - top);
+      const parts = selected.origin_parts || (selected.chart_excluded ? [] : [[selected.start, selected.end]]);
+      for (const [start, end] of parts) shade(start, end);
     }
   }
 
@@ -140,7 +159,9 @@
     const average = [];
     let previous = null;
     for (const gene of visibleGenes) {
-      if (previous && gene.start - previous.end - 1 > data.max_gap) average.push([middle(gene), null]);
+      if (previous && (gene.offset !== previous.offset || gene.start - previous.end - 1 > data.max_gap)) {
+        average.push([middle(gene), null]);
+      }
       average.push([middle(gene), gene.window_score]);
       previous = gene;
     }
@@ -153,7 +174,10 @@
     const metric = element.dataset.genomeTrack;
     const window = dna?.windows[size];
     const isGC = metric === 'gc';
-    const series = window ? windowsInView(window[metric], size, window.step, view.from, view.to) : [];
+    const series = window ? view.sections.flatMap(({from, to, offset}) => {
+      const points = windowsInView(window[metric], size, window.step, from, to);
+      return offset ? [[offset, null], ...points.map(([bp, value]) => [bp + offset, value])] : points;
+    }) : [];
     const valid = series.map(p => p[1]).filter(Number.isFinite);
     const band = isGC ? window?.gc_band : null;
     const limits = [isGC ? dna?.gc : window?.delta_upper, ...(band ?? []), ...valid].filter(Number.isFinite);
@@ -184,16 +208,24 @@
   function draw() {
     const size = Number(el('track-window')?.value);
     const from = el('from').valueAsNumber, to = el('to').valueAsNumber;
+    const dna = contigDNA();
     const length = contigLength();
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to <= from || to > length) {
+    const wrapped = from > to && dna?.circular;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || from > length ||
+        to < 1 || to > length || (!wrapped && to <= from)) {
       el('view-location').textContent = `Set a range between 1 and ${int(length)} bp.`;
       return;
     }
-    view = {contig: selectedContig(), from, to, size};
-    visibleGenes = contigORFs().filter(gene => !gene.chart_excluded && gene.start <= to && gene.end >= from);
-    const dna = contigDNA();
-    const latest = selected ? `${selected.gene || selected.orf_id} (${int(selected.start)}–${int(selected.end)} bp) · ` : '';
-    el('view-location').textContent = `${latest}${view.contig}  ${int(from)}–${int(to)} bp`;
+    const sections = wrapped ? [{from, to: length, offset: 0}, {from: 1, to, offset: length}] : [{from, to, offset: 0}];
+    view = {contig: selectedContig(), from, to: to + (wrapped ? length : 0), size, length, sections};
+    visibleGenes = sections.flatMap(({from, to, offset}) => contigORFs()
+      .filter(gene => !gene.chart_excluded && !gene.origin_parts && gene.start <= to && gene.end >= from)
+      .map(gene => offset ? {...gene, start: gene.start + offset, end: gene.end + offset, offset} : gene));
+    const locus = selected ? (selected.origin_parts || [[selected.start, selected.end]])
+      .map(([start, end]) => `${int(start)}–${int(end)}`).join(' + ') : '';
+    const latest = selected ? `${selected.gene || selected.orf_id} (${locus} bp) · ` : '';
+    const range = wrapped ? `${int(from)}–${int(length)} + 1–${int(to)}` : `${int(from)}–${int(to)}`;
+    el('view-location').textContent = `${latest}${view.contig}  ${range} bp`;
     if (size) el('window-summary').textContent = `${int(size)} bp window · ${int(size / 4)} bp step` +
         (dna?.gc != null ? ` · Contig GC ${number(dna.gc, 2)}%` : '');
     for (const element of trackElements) {
@@ -260,17 +292,18 @@
     }
     if (bp === null) return;
     const gene = nearestGene(element, bp);
-    const lines = [`${view.contig}  ${int(bp)} bp`];
+    const coordinate = genomeBP(bp);
+    const lines = [`${view.contig}  ${int(coordinate)} bp`];
     if (gene) {
-      lines.push(`${gene.orf_id} ${gene.gene || ''}  ${int(gene.start)}–${int(gene.end)} bp`, gene.product || '',
+      lines.push(`${gene.orf_id} ${gene.gene || ''}  ${int(genomeBP(gene.start))}–${int(genomeBP(gene.end))} bp`, gene.product || '',
           `ORF score ${number(gene.orf_score)} · Moving average ${number(gene.window_score)}${gene.donor_label ? ` · ${gene.donor_label}` : ''}`,
           gene.flags);
     }
     const window = contigDNA()?.windows[view.size];
     if (window) {
-      const i = Math.round((bp - (view.size + 1) / 2) / window.step);
+      const i = Math.round((coordinate - (view.size + 1) / 2) / window.step);
       const from = 1 + i * window.step, to = from + view.size - 1;
-      if (i >= 0 && i < window.gc.length && bp >= from && bp <= to) {
+      if (i >= 0 && i < window.gc.length && coordinate >= from && coordinate <= to) {
         lines.push(`Window ${int(from)}–${int(to)} bp · GC ${number(window.gc[i], 2)}% · Composition deviation ${number(window.delta[i])}`);
       }
     }
