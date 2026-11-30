@@ -173,8 +173,6 @@ def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=Non
 
 def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxonomies, labels,
                      status_href, input_orfs):
-    template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
-    js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
     out.mkdir()
     paged = len(selected) > min(ORFS_PER_PAGE, REPORT_PAGE_SIZE)
     if paged:
@@ -183,7 +181,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     pages = {}
     status_link = ''
     if status_href:
-        status_link = f'<p><a href="{html.escape(status_href, quote=True)}">全ORFの作図状況（TSV）</a></p>'
+        status_link = f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
     with (out / "branch_distances.json").open("w", encoding="utf-8") as detail:
         detail.write('{"ranks": ' + json.dumps(RANKS) + ', "entries": [\n')
         for offset in range(0, len(selected), ORFS_PER_PAGE):
@@ -197,12 +195,8 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
             if paged:
                 pages.update(dict.fromkeys(subset, path))
-            payload = json.dumps(dict(ranks=RANKS, entries=entries), ensure_ascii=False, allow_nan=False)
-            payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
-            nav = '<p><a href="../index.html">遺伝子一覧に戻る</a></p>' if paged else status_link
-            replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "NAV": nav}
-            page = re.sub(r"/\* (DATA|SCRIPT|NAV) \*/", lambda match: replacements[match[1]], template)
-            (out / path).write_text(page, encoding="utf-8")
+            nav = '<p><a href="../index.html">Back to gene list</a></p>' if paged else status_link
+            write_plot_page(out / path, entries, nav)
         if paged:
             summary["orf_pages"] = pages
         detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
@@ -211,21 +205,31 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     return summary
 
 
+def write_plot_page(path, entries, nav=""):
+    template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
+    js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
+    payload = json.dumps(dict(ranks=RANKS, entries=entries), ensure_ascii=False, allow_nan=False)
+    payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
+    replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "NAV": nav}
+    page = re.sub(r"/\* (DATA|SCRIPT|NAV) \*/", lambda match: replacements[match[1]], template)
+    path.write_text(page, encoding="utf-8")
+
+
 def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None):
     rows = []
     for orf in orfs:
         label = labels.get(orf, {})
         gene, product = label.get("gene") or "", label.get("product") or ""
         link = f"{pages[orf]}?orf={quote(orf, safe='')}"
-        rows.append(dict(id=orf, cells=[orf, gene or "—", product, ""], links={3: [["枝長比較", link]]}))
-    summary = f"{len(orfs):,} 遺伝子の散布図"
+        rows.append(dict(id=orf, cells=[orf, gene or "—", product, ""], links={3: [["Branch lengths", link]]}))
+    summary = f"{len(orfs):,} genes with branch-length plots"
     if input_orfs is not None:
-        summary += f" ／ 解析対象 {input_orfs:,} 遺伝子"
-    status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">全ORFの作図状況（TSV）</a></p>'
+        summary += f" · {input_orfs:,} genes screened"
+    status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
                    if status_href else '')
-    table = paginated_table("orfs", ["ORF ID", "遺伝子", "注釈", "図"], rows)
-    page = f'''<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>遺伝子ごとの枝長比較</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
+    table = paginated_table("orfs", ["ORF ID", "Gene", "Annotation", "Plot"], rows)
+    page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Branch lengths by gene</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
 a{{color:#175976}}.report-table td:last-child{{white-space:nowrap}}{TABLE_STYLE}</style>
-<main><h1>遺伝子ごとの枝長比較</h1><p>{summary}</p>{status_link}{table}</main></html>'''
+<main><h1>Branch lengths by gene</h1><p>{summary}</p>{status_link}{table}</main></html>'''
     path.write_text(page, encoding="utf-8")

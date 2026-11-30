@@ -18,8 +18,8 @@ function verify(rows,maxC=20,maxT=12,colors=null){
 const rows=Array.from({length:45},(_,i)=>({contig:'c'+i,taxon:'d__Bacteria;p__P;g__T'+i,
  taxon_label:'g__T'+i,assignment_status:'assigned',host_taxon_match:i===0}));
 const grouped=verify(rows,3,4);
-assert(grouped.graph.nodes.some(n=>n.label.startsWith('その他のcontig')));
-assert(grouped.graph.nodes.some(n=>n.label.startsWith('その他の分類群')));
+assert(grouped.graph.nodes.some(n=>n.label.startsWith('Other contigs')));
+assert(grouped.graph.nodes.some(n=>n.label.startsWith('Other taxa')));
 assert.equal(grouped.graph.total,45);
 const colors=context.makeTaxonColors(rows);
 const first=aggregateRows(rows,20,50,colors),subset=aggregateRows(rows.slice(0,4),20,12,colors);
@@ -27,7 +27,7 @@ for(const node of subset.nodes.filter(n=>n.full))assert.equal(node.color,first.n
 const unknown=verify([{contig:'<script>&"bad',assignment_status:'no_usable_hit',taxon_label:'<unsafe>'}],1,1);
 assert(unknown.svg.includes('&lt;script&gt;'));
 assert(!unknown.svg.includes('<script>'));
-assert(svgMarkup(aggregateRows([])).includes('条件に合うORF'));
+assert(svgMarkup(aggregateRows([])).includes('No matching ORFs'));
 const ties=verify([
  {contig:'c',assignment_status:'ambiguous',ambiguity_kind:'host_competes',taxon_label:'host tie'},
  {contig:'c',assignment_status:'ambiguous',ambiguity_kind:'other_competes',taxon_label:'other tie'}]);

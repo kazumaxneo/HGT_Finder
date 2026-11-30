@@ -27,15 +27,15 @@ def paginated_table(table_id, headings, rows, *, classifications=None):
     filter_control = ""
     if classifications:
         counts = Counter(row.get("classification") for row in rows)
-        options = ''.join(f'<option value="{html.escape(key, quote=True)}">{html.escape(label)}（{counts[key]:,}）</option>'
+        options = ''.join(f'<option value="{html.escape(key, quote=True)}">{html.escape(label)} ({counts[key]:,})</option>'
                           for key, label in classifications.items())
-        filter_control = ('<label>判定 <select data-role="classification">'
-                          f'<option value="">すべて（{len(rows):,}）</option>{options}</select></label>')
+        filter_control = ('<label>Prediction <select data-role="classification">'
+                          f'<option value="">All ({len(rows):,})</option>{options}</select></label>')
     return f'''<div class="report-table" data-report-table>
-<div class="table-tools"><div class="table-filters"><label>遺伝子名・ORF IDで検索 <input type="search" data-role="search" placeholder="nifK / NPUN_RS…"></label>{filter_control}</div>
-<nav class="pagination" aria-label="遺伝子一覧のページ"><button type="button" data-role="prev">前へ</button>
-<label>ページ <input type="number" min="1" step="1" data-role="page"></label>
-<span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">次へ</button></nav>
+<div class="table-tools"><div class="table-filters"><label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label>{filter_control}</div>
+<nav class="pagination" aria-label="Gene table pages"><button type="button" data-role="prev">Previous</button>
+<label>Page <input type="number" min="1" step="1" data-role="page"></label>
+<span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">Next</button></nav>
 <span class="row-summary" data-role="summary" aria-live="polite"></span></div>
 <div class="table-overflow"><table id="{html.escape(table_id, quote=True)}"><thead><tr>{header}</tr></thead><tbody></tbody></table></div>
 <script type="application/json" data-role="data">{payload}</script><script>{script}</script></div>'''

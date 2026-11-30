@@ -26,7 +26,7 @@
   }
   const orfsById = new Map(data.orfs.map(orf => [orf.orf_id, orf]));
   const trackElements = [...document.querySelectorAll('[data-genome-track]')];
-  const int = n => Math.round(n).toLocaleString('ja-JP');
+  const int = n => Math.round(n).toLocaleString('en-US');
   const number = (n, decimals = 3) => Number.isFinite(n) ? n.toFixed(decimals) : 'NA';
   const middle = gene => (gene.start + gene.end) / 2;
   const selectedContig = () => el('contig').value;
@@ -175,7 +175,7 @@
     if (!valid.length) {
       ctx.fillStyle = '#47616d';
       ctx.textAlign = 'left';
-      ctx.fillText(dna ? 'この表示範囲で描ける窓がありません。' : 'このコンティグの塩基配列がありません。', left + 10, top + 22);
+      ctx.fillText(dna ? 'No windows in this range.' : 'No DNA sequence is available for this contig.', left + 10, top + 22);
     }
     ctx.restore();
     return axis;
@@ -186,22 +186,22 @@
     const from = el('from').valueAsNumber, to = el('to').valueAsNumber;
     const length = contigLength();
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to <= from || to > length) {
-      el('view-location').textContent = `表示範囲を 1〜${int(length)} bp に設定してください。`;
+      el('view-location').textContent = `Set a range between 1 and ${int(length)} bp.`;
       return;
     }
     view = {contig: selectedContig(), from, to, size};
     visibleGenes = contigORFs().filter(gene => !gene.chart_excluded && gene.start <= to && gene.end >= from);
     const dna = contigDNA();
-    const latest = selected ? `${selected.gene || selected.orf_id}（${int(selected.start)}–${int(selected.end)} bp） ｜ ` : '';
+    const latest = selected ? `${selected.gene || selected.orf_id} (${int(selected.start)}–${int(selected.end)} bp) · ` : '';
     el('view-location').textContent = `${latest}${view.contig}  ${int(from)}–${int(to)} bp`;
-    if (size) el('window-summary').textContent = `${int(size)} bp窓 ／ ${int(size / 4)} bp刻み` +
-        (dna?.gc != null ? ` ／ コンティグ全体のGC ${number(dna.gc, 2)}%` : '');
+    if (size) el('window-summary').textContent = `${int(size)} bp window · ${int(size / 4)} bp step` +
+        (dna?.gc != null ? ` · Contig GC ${number(dna.gc, 2)}%` : '');
     for (const element of trackElements) {
       const axis = element.dataset.genomeTrack === 'score' ? drawScores(element) : drawComposition(element, dna, size);
       element.axis = axis;
       element.querySelector('.track-cursor').hidden = true;
     }
-    el('hover').textContent = 'グラフにカーソルを合わせると、同じ座標で各指標を確認できます。';
+    el('hover').textContent = 'Hover over a plot to read values at the same coordinate across tracks.';
   }
 
   function extent() {
@@ -263,7 +263,7 @@
     const lines = [`${view.contig}  ${int(bp)} bp`];
     if (gene) {
       lines.push(`${gene.orf_id} ${gene.gene || ''}  ${int(gene.start)}–${int(gene.end)} bp`, gene.product || '',
-          `ORFスコア ${number(gene.orf_score)} ／ 移動平均 ${number(gene.window_score)}${gene.donor_label ? ` ／ ${gene.donor_label}` : ''}`,
+          `ORF score ${number(gene.orf_score)} · Moving average ${number(gene.window_score)}${gene.donor_label ? ` · ${gene.donor_label}` : ''}`,
           gene.flags);
     }
     const window = contigDNA()?.windows[view.size];
@@ -271,7 +271,7 @@
       const i = Math.round((bp - (view.size + 1) / 2) / window.step);
       const from = 1 + i * window.step, to = from + view.size - 1;
       if (i >= 0 && i < window.gc.length && bp >= from && bp <= to) {
-        lines.push(`窓 ${int(from)}–${int(to)} bp  ／  GC ${number(window.gc[i], 2)}%  ／  組成のずれ ${number(window.delta[i])}`);
+        lines.push(`Window ${int(from)}–${int(to)} bp · GC ${number(window.gc[i], 2)}% · Composition deviation ${number(window.delta[i])}`);
       }
     }
     el('hover').textContent = lines.filter(Boolean).join('\n');

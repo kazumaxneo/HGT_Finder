@@ -29,7 +29,7 @@ def summarize_points(points, host, rank, floor=.5):
     result = []
     for key, values in groups.items():
         bits = [v["bitscore"] for v in values]
-        result.append(dict(rank=rank, taxon=";".join(key), taxon_label=key[-1] or "分類未確定",
+        result.append(dict(rank=rank, taxon=";".join(key), taxon_label=key[-1] or "Unclassified",
                            host_match=key == host_key, species_count=len(values), min_bitscore=min(bits),
                            q1_bitscore=quantile(bits, .25), median_bitscore=median(bits),
                            q3_bitscore=quantile(bits, .75), max_bitscore=max(bits),
@@ -113,26 +113,26 @@ def write_distribution_page(folder, name, gene, points, host, config):
     encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("&", "\\u0026")
     buttons = ''.join(f'<button type="button" data-rank="{r}" aria-pressed="false">{RANK_LABELS[r]}</button>' for r in DISPLAY_RANKS)
     label = html.escape(gene["orf_id"])
-    page = '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    page = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>HGT_Finder · Hit distribution</title><style>
 body{font:15px/1.6 system-ui;margin:0;background:#f6f8fa;color:#173140}main{max-width:1450px;margin:auto;padding:24px}button,input,select{font:inherit;padding:5px}button[aria-pressed=true]{font-weight:bold;border:2px solid #173140}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input[type=number]{width:85px}.scroll{overflow:auto;background:white;border:1px solid #ccd7dd}svg{display:block;width:100%;height:auto;min-width:700px}.taxa{max-height:240px;overflow:auto;border:1px solid #ccd7dd;background:white;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}.taxa label[hidden]{display:none}.taxa input{margin-right:4px}table{border-collapse:collapse;background:white;color:black;width:100%;font-size:13px}th,td{border:1px solid black;padding:6px;text-align:left}.muted{color:#536c7b}a{color:#146b98}
-</style></head><body><main><h1>分類群ごとのヒット分布</h1><p>HGT_Finder · ''' + label + '''</p>
-<p id="annotation"></p><p>各GTDB参照種の最良ヒットをbit scoreの区間ごとに数えたヒストグラムです。有意性・coverage・自己除外条件を通過したヒットを使います。HGT確率や転移方向を示す図ではありません。</p>
+</style></head><body><main><h1>Hit distributions by taxon</h1><p>HGT_Finder · ''' + label + '''</p>
+<p id="annotation"></p><p>Histograms show the best hit per GTDB reference species after applying significance, coverage, and self-exclusion filters.</p>
 <div id="rank-controls" class="controls">''' + buttons + '''</div>
-<div class="controls"><label>自動選択する分類群数 <input id="max-taxa" type="number" min="1" value="''' + str(config["max_taxa"]) + '''"></label>
-<label>表示形式 <select id="plot-mode"><option value="overlay">選んだ分類群を重ねる</option><option value="panels">分類群ごとに並べる</option></select></label>
-<label>ビン数 <input id="bins" type="number" min="1" max="200" value="30"></label>
-<label><input id="quality-filter" type="checkbox">品質下限以上のみ（未取得も除外）</label>
-<label>品質下限 <input id="quality-floor" type="number" min="0" max="1" step="0.05" value="''' + str(config["min_hit_quality"]) + '''"></label>
-<button id="apply">表示を更新</button><button id="export">SVG保存</button><button id="export-bins">表示中の度数TSV保存</button></div>
-<h2>比較する分類群を選択</h2><p>階級を選び、比較する属・科などにチェックしてください。全分類群から選べます。例えば「宿主のみ」を押してから、比較したい別属を検索して追加できます。</p>
-<div class="controls"><label>分類群を検索 <input id="taxon-search" type="search"></label><button id="select-host">宿主のみ</button><button id="clear-taxa">選択を解除</button><button id="reset-taxa">上位Nを選択</button></div><div id="taxon-choices" class="taxa"></div>
+<div class="controls"><label>Taxa selected by default <input id="max-taxa" type="number" min="1" value="''' + str(config["max_taxa"]) + '''"></label>
+<label>Display <select id="plot-mode"><option value="overlay">Overlay</option><option value="panels">Separate panels</option></select></label>
+<label>Bins <input id="bins" type="number" min="1" max="200" value="30"></label>
+<label><input id="quality-filter" type="checkbox">Only hits meeting the quality floor</label>
+<label>Quality floor <input id="quality-floor" type="number" min="0" max="1" step="0.05" value="''' + str(config["min_hit_quality"]) + '''"></label>
+<button id="apply">Update plot</button><button id="export">Save SVG</button><button id="export-bins">Save displayed counts (TSV)</button></div>
+<h2>Select taxa</h2><p>Choose a rank, then select the taxa to compare.</p>
+<div class="controls"><label>Search taxa <input id="taxon-search" type="search"></label><button id="select-host">Host only</button><button id="clear-taxa">Clear selection</button><button id="reset-taxa">Select top N</button></div><div id="taxon-choices" class="taxa"></div>
 <p id="stats"></p><p id="quality-note" class="muted"></p><div id="diagram" class="scroll"></div>
-<p class="muted">横軸はbit score、縦軸はGTDB参照種数です。選択した分類群を色分けして同じ座標に重ねます。分類群ごとのパネル表示にも切り替えられます。全分類群・全階級で同じ区間幅と横軸範囲を使います。重ね描きの縦軸は共通、パネル表示の縦軸の範囲はパネルごとに異なります。区間は下端を含み上端を含まず、最終区間のみ上端も含みます。選択リストは宿主群を先頭に固定し、その他は中央値の高い順です。青緑は宿主群、他群は凡例の色で示します。選択内容は階級ごとに保持します。検索は選択リストの表示だけに作用します。棒にカーソルを置くと区間と種数が見えます。絞り込みはこの図だけに作用し、元のHGTスコア・候補領域を変更しません。</p>
-<h2>表示中の分類群</h2><table><thead><tr><th>分類群</th><th>宿主と同じ</th><th>支持種数</th><th>最小</th><th>25%</th><th>中央値</th><th>75%</th><th>最大</th><th>低品質</th><th>品質未取得</th></tr></thead><tbody id="summary"></tbody></table>
-<p><a href="index.html">ORFの選択に戻る</a> · <a href="''' + name + '''_hits.tsv">全参照種のヒットTSV</a> · <a href="''' + name + '''_summary.tsv">全5階層の集計TSV（品質で絞る前）</a></p>
-</main><script>const payload=''' + encoded + ';\n' + Path(__file__).with_name("distribution.js").read_text() + '\n</script></body></html>'
-    (folder / (name + ".html")).write_text(page)
+<p class="muted">All taxa and ranks share the bit-score bins. Overlaid plots share a y-axis, and separate panels scale individually. Each bin includes its lower bound. The last bin also includes its upper bound. The host taxon appears first in teal, and the remaining taxa are ordered by median bit score. Selections are saved per rank. Search narrows the taxa list. Hover over a bar to see its bin and species count. Filters apply to this plot.</p>
+<h2>Displayed taxa</h2><table><thead><tr><th>Taxon</th><th>Host match</th><th>Supporting species</th><th>Minimum</th><th>25%</th><th>Median</th><th>75%</th><th>Maximum</th><th>Low quality</th><th>Quality unavailable</th></tr></thead><tbody id="summary"></tbody></table>
+<p><a href="index.html">Back to ORF selection</a> · <a href="''' + name + '''_hits.tsv">All reference hits (TSV)</a> · <a href="''' + name + '''_summary.tsv">Unfiltered summaries for all ranks (TSV)</a></p>
+</main><script>const payload=''' + encoded + ';\n' + Path(__file__).with_name("distribution.js").read_text(encoding="utf-8") + '\n</script></body></html>'
+    (folder / (name + ".html")).write_text(page, encoding="utf-8")
     rows = [{"orf_id": gene["orf_id"], **{k: v for k, v in p.items() if k != "taxonomy"},
              "gtdb_taxonomy": ";".join(p["taxonomy"])} for p in points]
     tsv_write(folder / (name + "_hits.tsv"), rows,
@@ -185,14 +185,18 @@ def plot_from_run(source, folder, orf_ids=None, rank="genus", max_taxa=12, min_h
                    source_taxonomy_sha256=reader.taxonomy_hash, search_rerun=False, hgt_scores_recomputed=False,
                    definition="One species-best filtered hit per GTDB species; all comparison hits retained; display groups limited explicitly; quality filtering is optional and display-only")
     dump_json(folder / "distribution.json", summary)
-    table = ''.join('<tr>' + ''.join('<td>' + html.escape(str(e[k])) + '</td>' for k in ("orf_id", "gene", "product", "species_hits", "quality_known")) +
-                    '<td><a href="' + e["page"] + '">分布を見る</a></td></tr>' for e in entries)
-    routes = json.dumps({e["orf_id"]: e["page"] for e in entries}, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
-    (folder / "index.html").write_text('''<!doctype html><html lang="ja"><meta charset="utf-8"><title>HGT_Finder · Hit distributions</title>
-<style>body{font:15px/1.6 system-ui;padding:24px}table{border-collapse:collapse;color:black;background:white}td,th{border:1px solid black;padding:8px}input{font:inherit}</style>
-<h1>ORFごとのヒット分布</h1><p>各GTDB参照種の最良ヒットを数えたヒストグラム。各図で門・綱・目・科・属を切り替えられます。</p>
-<label>ORF・遺伝子を検索 <input id="filter"></label><p id="message"></p><table><thead><tr><th>ORF</th><th>遺伝子</th><th>注釈</th><th>支持種数</th><th>品質取得済み</th><th>図</th></tr></thead><tbody>''' + table + '''</tbody></table>
-<p><a href="distribution.json">生成条件・出典</a></p><script>const routes=''' + routes + ''';const q=new URLSearchParams(location.search).get('orf');
-if(q&&Object.hasOwnProperty.call(routes,q))location.replace(routes[q]);else if(q)document.getElementById('message').textContent='このORFの分布は生成されていません：'+q;
-document.getElementById('filter').oninput=e=>{for(const r of document.querySelectorAll('tbody tr'))r.hidden=!r.textContent.toLowerCase().includes(e.target.value.toLowerCase());};</script></html>''')
+    write_distribution_index(folder, entries)
     return summary
+
+
+def write_distribution_index(folder, entries):
+    table = ''.join('<tr>' + ''.join('<td>' + html.escape(str(e[k])) + '</td>' for k in ("orf_id", "gene", "product", "species_hits", "quality_known")) +
+                    '<td><a href="' + e["page"] + '">View distribution</a></td></tr>' for e in entries)
+    routes = json.dumps({e["orf_id"]: e["page"] for e in entries}, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
+    (folder / "index.html").write_text('''<!doctype html><html lang="en"><meta charset="utf-8"><title>HGT_Finder · Hit distributions</title>
+<style>body{font:15px/1.6 system-ui;padding:24px}table{border-collapse:collapse;color:black;background:white}td,th{border:1px solid black;padding:8px}input{font:inherit}</style>
+<h1>Hit distributions by ORF</h1><p>Each histogram uses the best hit per GTDB reference species. Choose a taxonomic rank from phylum to genus within each plot.</p>
+<label>Search ORFs or genes <input id="filter"></label><p id="message"></p><table><thead><tr><th>ORF</th><th>Gene</th><th>Annotation</th><th>Supporting species</th><th>Quality available</th><th>Plot</th></tr></thead><tbody>''' + table + '''</tbody></table>
+<p><a href="distribution.json">Plot settings and provenance</a></p><script>const routes=''' + routes + ''';const q=new URLSearchParams(location.search).get('orf');
+if(q&&Object.hasOwnProperty.call(routes,q))location.replace(routes[q]);else if(q)document.getElementById('message').textContent='No distribution is available for '+q+'.';
+document.getElementById('filter').oninput=e=>{for(const r of document.querySelectorAll('tbody tr'))r.hidden=!r.textContent.toLowerCase().includes(e.target.value.toLowerCase());};</script></html>''', encoding="utf-8")

@@ -89,7 +89,7 @@ el('quality-filter').checked=false;el('quality-filter').onchange();
 el('bins').value='10';el('apply').onclick();assert.equal((el('diagram').innerHTML.match(/data-bin="true"/g)||[]).length,pure.distributionGroups(payload.points,payload.host,'genus',.5,false,payload.config.max_taxa).groups.length*10);
 buttons[0].onclick();assert.equal(el('bins').value,'10');assert.equal(el('quality-filter').checked,false);
 el('bins').value='0';el('apply').onclick();assert(el('stats').textContent.includes('1–200'));el('bins').value='30';
-el('max-taxa').value='0';el('apply').onclick();assert(el('stats').textContent.includes('1以上'));
+el('max-taxa').value='0';el('apply').onclick();assert(el('stats').textContent.includes('at least 1 taxon'));
 const full=pure.distributionGroups(payload.points,payload.host,'genus',.5,false,payload.config.max_taxa);
 fs.writeFileSync(file.replace(/\.html$/,'_preview.svg'),pure.distributionSvg(full));
 const comparison=pure.distributionSelect(full,[host.key,other.key]);fs.writeFileSync(file.replace(/\.html$/,'_comparison.svg'),pure.distributionSvg(comparison));

@@ -1,12 +1,12 @@
 (function () {
   'use strict';
-  const rankNames = {domain: 'ドメイン', phylum: '門', class: '綱', order: '目', family: '科', genus: '属', species: '種'};
+  const rankNames = {domain: 'Domain', phylum: 'Phylum', class: 'Class', order: 'Order', family: 'Family', genus: 'Genus', species: 'Species'};
   const yLabels = {gene: 'Gene-tree patristic distance', residual: 'Observed − fitted distance', ratio: 'Observed / fitted distance'};
   const fmt = n => Number(n.toPrecision(4)).toString();
   const escape = text => String(text).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
   const speciesName = point => point.taxonomy[6]?.replace(/^s__/, '') || point.genome;
   const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'top_intergenus_bitscore';
-  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? '別属の最上位ヒット' : '選択した参照';
+  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Top hit from another genus' : 'Selected reference';
   const percentOfFit = point => Number.isFinite(point.ratio) ? `${fmt(100 * point.ratio)}%` : '';
 
   function fitDistances(entry, focus) {
@@ -44,7 +44,7 @@
       const isQuery = point.tip === entry.query;
       const key = taxonKey(point, index);
       if (!groups.has(key)) {
-        const label = point.taxonomy[index] || '未分類';
+        const label = point.taxonomy[index] || 'Unclassified';
         groups.set(key, {key, label: label.replace(/^[a-z]__/, ''), color: color(key, host), count: 0});
       }
       if (!isQuery) groups.get(key).count++;
@@ -79,15 +79,15 @@
     if (focal && !legend.some(g => g.key === focal.key)) legend[11] = model.groups.get(focal.key);
     const height = 555 + Math.ceil(legend.length / 4) * 22;
     const name = model.entry.gene || model.entry.product || model.entry.orf_id;
-    let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="宿主樹と遺伝子樹の枝長比較"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
+    let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Host and gene tree branch-length comparison"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
 <text x="${left}" y="26" font-size="18" font-weight="650">${escape(name)}</text>
-<text x="${left}" y="49" class="note" font-size="13">${escape(model.entry.orf_id)} · ${escape(rankNames[model.rank])}別着色</text>`;
+<text x="${left}" y="49" class="note" font-size="13">${escape(model.entry.orf_id)} · Color by ${escape(rankNames[model.rank].toLowerCase())}</text>`;
     if (focal) {
       const taxon = speciesName(focal);
       const label = taxon.length > 54 ? `${taxon.slice(0, 53)}…` : taxon;
       const ratio = percentOfFit(focal);
-      const comparison = ratio ? `  ·  観測値は近似値の ${ratio}` : '';
-      svg += `<text x="${left}" y="70" class="note" font-size="13">丸で強調  ·  ${focusLabel(model.entry, focal.tip)}  ·  ${escape(label)}${comparison}</text>`;
+      const comparison = ratio ? ` · ${ratio} of fitted distance` : '';
+      svg += `<text x="${left}" y="70" class="note" font-size="13">${focusLabel(model.entry, focal.tip)} (circled) · ${escape(label)}${comparison}</text>`;
     }
     for (let i = 0; i <= 5; i++) {
       const xv = model.upper * i / 5;
@@ -120,7 +120,7 @@
     const points = [...model.points].sort((a, b) => Number(a.isFocus)-Number(b.isFocus));
     points.forEach((p, i) => {
       const mark = p.isFocus ? `${focusLabel(model.entry, p.tip)} · ` : '';
-      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · 宿主 ${fmt(p.host)}, 遺伝子 ${fmt(p.gene)}`;
+      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · Host ${fmt(p.host)}, gene ${fmt(p.gene)}`;
       const fill = p.isQuery ? 'white' : model.groups.get(p.key).color;
       const center = `cx="${x(p.host)}" cy="${y(p.shown)}"`;
       if (p.isFocus) svg += `<circle ${center} r="9.5" fill="white" stroke="#a64431" stroke-width="2.4" pointer-events="none"/>`;
@@ -131,7 +131,7 @@
       const label = g.label.length > 24 ? g.label.slice(0, 23) + '…' : g.label;
       svg += `<circle cx="${lx}" cy="${ly-5}" r="4" fill="${g.color}"/><text x="${lx+12}" y="${ly}" font-size="12">${escape(label)}<title>${escape(g.key)}</title></text>`;
     });
-    if (!points.length) svg += `<text x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">表示できる点がありません</text>`;
+    if (!points.length) svg += `<text x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">No points to display</text>`;
     return {svg: svg + '</svg>', points};
   }
 
@@ -149,7 +149,7 @@
   let shown;
   const entry = () => payload.entries[genes.selectedIndex];
   const add = (select, label, value) => select.add(new Option(label, value));
-  for (const item of payload.entries) add(genes, `${item.orf_id} · ${item.gene || item.product || '遺伝子'}`, item.orf_id);
+  for (const item of payload.entries) add(genes, `${item.orf_id} · ${item.gene || item.product || 'Unnamed gene'}`, item.orf_id);
   for (const rank of payload.ranks.slice(1)) add(ranks, rankNames[rank], rank);
   ranks.value = 'genus';
   const params = new URLSearchParams(location.search);
@@ -157,7 +157,7 @@
 
   function populateTaxa() {
     taxon.replaceChildren();
-    add(taxon, 'すべて', '*');
+    add(taxon, 'All taxa', '*');
     const groups = modelFor(entry(), ranks.value, payload.ranks, '', 'gene', '*', null, false).groups;
     for (const g of [...groups.values()].sort((a,b) => a.label.localeCompare(b.label))) {
       if (g.count) add(taxon, `${g.label} (${g.count})`, g.key);
@@ -166,10 +166,10 @@
 
   function populateGene() {
     focus.replaceChildren();
-    add(focus, '選択なし', '');
+    add(focus, 'None', '');
     const item = entry();
     for (const p of item.points.filter(p => p.tip !== item.query).sort((a,b) => a.host-b.host)) {
-      const auto = isAutoFocus(item, p.tip) ? '（自動選択）' : '';
+      const auto = isAutoFocus(item, p.tip) ? ' (automatic)' : '';
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
     }
     focus.value = item.focus || '';
@@ -180,12 +180,12 @@
 
   function detail(point) {
     if (!point) return;
-    const fitted = point.expected === null ? '' : ` ／ 近似 ${fmt(point.expected)} ／ 残差 ${fmt(point.residual)}`;
+    const fitted = point.expected === null ? '' : ` · Fitted ${fmt(point.expected)} · Residual ${fmt(point.residual)}`;
     const ratio = point.isFocus ? percentOfFit(point) : '';
-    const score = point.isFocus && Number.isFinite(point.bitscore) ? ` ／ ビットスコア ${fmt(point.bitscore)}` : '';
+    const score = point.isFocus && Number.isFinite(point.bitscore) ? ` · Bit score ${fmt(point.bitscore)}` : '';
     const role = point.isFocus ? `${focusLabel(entry(), point.tip)}  ·  ` : '';
-    const name = point.isQuery ? 'クエリ' : speciesName(point);
-    el('details').textContent = `${role}${name} [${point.tip}] ／ 宿主距離 ${fmt(point.host)} ／ 遺伝子距離 ${fmt(point.gene)}${fitted}${ratio ? `（近似値の ${ratio}）` : ''}${score}`;
+    const name = point.isQuery ? 'Query' : speciesName(point);
+    el('details').textContent = `${role}${name} [${point.tip}] · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
   }
 
   function render() {
@@ -193,10 +193,10 @@
                            taxon.value, el('xmax').valueAsNumber, el('fit').checked);
     shown = svgFor(model);
     el('plot').innerHTML = shown.svg;
-    const info = model.fit ? `近似に使用 ${model.fit.count} 点 ／ 傾き ${fmt(model.fit.slope)}` : '近似には正の宿主距離を持つ参照が3点以上必要です。';
-    el('stats').textContent = `参照 ${model.entry.points.length-1}点 ／ 表示 ${shown.points.filter(p => !p.isQuery).length}点 ／ ${info}`;
+    const info = model.fit ? `${model.fit.count} used for fit · Slope ${fmt(model.fit.slope)}` : 'The fit needs at least three references with positive host distances.';
+    el('stats').textContent = `${model.entry.points.length-1} references · ${shown.points.filter(p => !p.isQuery).length} shown · ${info}`;
     const focal = shown.points.find(p => p.isFocus);
-    el('details').textContent = focus.value && !focal ? '注目点は表示範囲の外にあります。' : '点にカーソルを合わせると距離を確認できます。';
+    el('details').textContent = focus.value && !focal ? 'The selected reference is outside the current view.' : 'Hover over a point to see its distances.';
     detail(focal);
   }
 

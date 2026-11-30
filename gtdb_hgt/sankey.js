@@ -26,10 +26,10 @@ function aggregateRows(rows,maxContigs=20,maxTaxa=12,colorMap=null){
  const keptTaxa=new Set(assigned.slice(0,maxTaxa).map(t=>t.key));
  const nodes=[],contigMap=Object.create(null),taxonMap=Object.create(null);
  for(const [c,n] of ordered.slice(0,maxContigs)){contigMap[c]=nodes.length;nodes.push({label:c,count:n,side:0,color:'#527c96'});}
- if(ordered.length>maxContigs){const id=nodes.length;nodes.push({label:'その他のcontig（'+(ordered.length-maxContigs)+'）',count:0,side:0,color:'#859caa'});for(const [c,n] of ordered.slice(maxContigs)){contigMap[c]=id;nodes[id].count+=n;}}
+ if(ordered.length>maxContigs){const id=nodes.length;nodes.push({label:'Other contigs ('+(ordered.length-maxContigs)+')',count:0,side:0,color:'#859caa'});for(const [c,n] of ordered.slice(maxContigs)){contigMap[c]=id;nodes[id].count+=n;}}
  for(const t of assigned.filter(t=>keptTaxa.has(t.key))){taxonMap[t.key]=nodes.length;nodes.push({label:t.label,full:t.key.slice(4),count:t.count,side:1,color:t.host?'#148c82':colorMap[t.key]});}
  const extra=assigned.filter(t=>!keptTaxa.has(t.key));
- if(extra.length){const id=nodes.length;nodes.push({label:'その他の分類群（'+extra.length+'）',count:extra.reduce((s,t)=>s+t.count,0),side:1,color:'#a58b72'});for(const t of extra)taxonMap[t.key]=id;}
+ if(extra.length){const id=nodes.length;nodes.push({label:'Other taxa ('+extra.length+')',count:extra.reduce((s,t)=>s+t.count,0),side:1,color:'#a58b72'});for(const t of extra)taxonMap[t.key]=id;}
  for(const t of [...taxa.values()].filter(t=>t.status!=='assigned').sort((a,b)=>b.count-a.count||a.key.localeCompare(b.key))){taxonMap[t.key]=nodes.length;nodes.push({label:t.label,count:t.count,side:1,color:'#97a4ac'});}
  const links=new Map();
  for(const r of rows){const source=contigMap[r.contig],target=taxonMap[taxonId(r)],key=source+','+target;if(!links.has(key))links.set(key,{source,target,value:0});links.get(key).value++;}
@@ -39,7 +39,7 @@ function svgMarkup(graph){
  const width=1400,gap=14,top=64,bottom=30,left=260,right=985,nodeWidth=18;
  const leftNodes=graph.nodes.filter(n=>n.side===0),rightNodes=graph.nodes.filter(n=>n.side===1),n=Math.max(leftNodes.length,rightNodes.length,1);
  const height=Math.max(450,top+bottom+n*32+(n-1)*gap),available=height-top-bottom;
- if(!graph.total)return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' 180"><rect width="100%" height="100%" fill="white"/><text x="30" y="90" font-family="sans-serif" font-size="18" fill="#496573">条件に合うORFがありません。</text></svg>';
+ if(!graph.total)return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' 180"><rect width="100%" height="100%" fill="white"/><text x="30" y="90" font-family="sans-serif" font-size="18" fill="#496573">No matching ORFs.</text></svg>';
  const scale=(available-(n-1)*gap)/graph.total,pos=new Map();
  for(const side of [0,1]){const entries=graph.nodes.map((node,id)=>({node,id})).filter(e=>e.node.side===side);let y=top+(available-(graph.total*scale+(entries.length-1)*gap))/2;for(const e of entries){pos.set(e.id,{x:side?right:left,y,h:e.node.count*scale,used:0});y+=e.node.count*scale+gap;}}
  let paths='';
@@ -49,5 +49,5 @@ function svgMarkup(graph){
  }
  let labels='';
  for(let id=0;id<graph.nodes.length;id++){const node=graph.nodes[id],p=pos.get(id),x=node.side?p.x+nodeWidth+10:p.x-10,anchor=node.side?'start':'end';labels+='<g><rect x="'+p.x+'" y="'+p.y+'" width="'+nodeWidth+'" height="'+p.h+'" fill="'+node.color+'"/><text x="'+x+'" y="'+(p.y+p.h/2)+'" dominant-baseline="middle" text-anchor="'+anchor+'" font-size="14" fill="#173140">'+esc(shortLabel(node.label,node.side?40:24))+' ('+node.count+')</text><title>'+esc((node.full||node.label)+': '+node.count+' ORF')+'</title></g>';}
- return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Contigと類似先分類群のORF数を示すサンキープロット"><style>text{font-family:Hiragino Sans,Noto Sans CJK JP,sans-serif}path[data-link]{cursor:pointer}path[data-link]:hover{fill-opacity:.72}</style><rect width="100%" height="100%" fill="white"/><text x="'+left+'" y="30" font-size="16" fill="#496573">Contig</text><text x="'+right+'" y="30" font-size="16" fill="#496573">類似先分類群</text>'+paths+labels+'</svg>';
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="ORF counts by contig and matched taxon"><style>text{font-family:system-ui,sans-serif}path[data-link]{cursor:pointer}path[data-link]:hover{fill-opacity:.72}</style><rect width="100%" height="100%" fill="white"/><text x="'+left+'" y="30" font-size="16" fill="#496573">Contig</text><text x="'+right+'" y="30" font-size="16" fill="#496573">Matched taxon</text>'+paths+labels+'</svg>';
 }

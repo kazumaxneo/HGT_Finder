@@ -19,7 +19,7 @@ assert.equal(focus.residual, -.08);
 assert.equal(model.points.length, 3);
 const rendered = svgFor(model);
 assert.match(rendered.svg, /Observed − fitted distance/);
-assert.match(rendered.svg, /丸で強調  ·  別属の最上位ヒット  ·  A  ·  観測値は近似値の 20%/);
+assert.match(rendered.svg, /Top hit from another genus \(circled\) · A · 20% of fitted distance/);
 assert.match(rendered.svg, /r="9.5" fill="white" stroke="#a64431"/);
 assert.match(pointsTsv(rendered.points), /expected\tresidual\tratio/);
 const ungrouped = modelFor(entry, 'family', ranks, 'A', 'gene', '*', .25, true);

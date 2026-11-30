@@ -1,6 +1,6 @@
 /* Species-best histograms and exact summaries. No sampling or network requests. */
 const distributionRanks={phylum:1,class:2,order:3,family:4,genus:5};
-const distributionRankNames={phylum:'門',class:'綱',order:'目',family:'科',genus:'属'};
+const distributionRankNames={phylum:'Phylum',class:'Class',order:'Order',family:'Family',genus:'Genus'};
 function distributionEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function distributionQuantile(sorted,p){if(!sorted.length)return null;const pos=(sorted.length-1)*p,lo=Math.floor(pos),hi=Math.ceil(pos);return sorted[lo]+(sorted[hi]-sorted[lo])*(pos-lo);}
 function distributionGroups(points,host,rank,floor=.5,filter=false,maxTaxa=12){
@@ -9,7 +9,7 @@ function distributionGroups(points,host,rank,floor=.5,filter=false,maxTaxa=12){
  const allRanks=['domain','phylum','class','order','family','genus','species'];
  const hostTax=allRanks.slice(0,depth).map(r=>host[r]),hostKey=JSON.stringify(hostTax),groups=new Map();
  const accepted=points.filter(p=>!filter||(p.quality!==null&&p.quality>=floor));
- for(const p of accepted){const tax=p.taxonomy.slice(0,depth),key=JSON.stringify(tax);if(!groups.has(key))groups.set(key,{key,tax,label:tax.at(-1)||'分類未確定',host:key===hostKey,points:[]});groups.get(key).points.push(p);}
+ for(const p of accepted){const tax=p.taxonomy.slice(0,depth),key=JSON.stringify(tax);if(!groups.has(key))groups.set(key,{key,tax,label:tax.at(-1)||'Unclassified',host:key===hostKey,points:[]});groups.get(key).points.push(p);}
  if(!groups.has(hostKey))groups.set(hostKey,{key:hostKey,tax:hostTax,label:hostTax.at(-1),host:true,points:[]});
  for(const g of groups.values()){
   const values=g.points.map(p=>p.bitscore).sort((a,b)=>a-b);
@@ -17,7 +17,7 @@ function distributionGroups(points,host,rank,floor=.5,filter=false,maxTaxa=12){
  }
  const all=Array.from(groups.values()).sort((a,b)=>Number(b.host)-Number(a.host)||(b.median??-1)-(a.median??-1)||a.key.localeCompare(b.key));
  const shown=all.slice(0,maxTaxa),labels=new Map();for(const g of all)labels.set(g.label,(labels.get(g.label)||0)+1);
- for(const g of all)g.displayLabel=labels.get(g.label)>1?g.label+' ['+(g.tax.at(-2)||'分類未確定')+']':g.label;
+ for(const g of all)g.displayLabel=labels.get(g.label)>1?g.label+' ['+(g.tax.at(-2)||'Unclassified')+']':g.label;
  return {groups:shown,allGroups:all,totalGroups:all.length,total:points.length,accepted:accepted.length,shown:shown.reduce((n,g)=>n+g.n,0),hiddenGroups:all.length-shown.length,maxBits:points.reduce((n,p)=>Math.max(n,p.bitscore),1),floor,filtered:filter};
 }
 function distributionSelect(model,keys,catalog=model){
@@ -41,7 +41,7 @@ function distributionPanelsSvg(model){
  const hist=distributionHistogram(model,model.binCount??30),esc=distributionEscape;
  const cols=Math.min(3,hist.groups.length),panelW=400,panelH=270,width=cols*panelW,height=60+Math.ceil(hist.groups.length/cols)*panelH;
  const fmt=v=>v==null?'—':Number(v.toFixed(2)).toString();
- let svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="分類群別ヒストグラム：横軸bit score、縦軸GTDB参照種数"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif}</style><text x="20" y="24" font-size="16">Taxon hit histograms · ${hist.binCount} common bins</text><text x="20" y="46" font-size="12">x: bit score / y: reference species count (scale varies by panel)</text>`;
+ let svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Bit score histograms by taxon"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif}</style><text x="20" y="24" font-size="16">Taxon hit histograms · ${hist.binCount} common bins</text><text x="20" y="46" font-size="12">x: bit score / y: reference species count (scale varies by panel)</text>`;
  hist.groups.forEach((g,i)=>{
   const ox=(i%cols)*panelW,oy=60+Math.floor(i/cols)*panelH,left=ox+58,right=ox+380,top=oy+50,bottom=oy+212;
   const maximum=Math.max(1,...g.counts),y=v=>bottom-v/maximum*(bottom-top),x=v=>left+v/hist.upper*(right-left),color=distributionColor(g,i);
@@ -64,7 +64,7 @@ function distributionSvg(model){
  const width=1000,left=85,right=965,top=85,bottom=425;
  const maximum=hist.groups.reduce((largest,g)=>g.counts.reduce((n,c)=>Math.max(n,c),largest),1),y=v=>bottom-v/maximum*(bottom-top),x=v=>left+v/hist.upper*(right-left);
  const fmt=v=>Number(v.toFixed(2)).toString(),legendRows=Math.ceil(hist.groups.length/2),height=510+legendRows*26;
- let svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="選択分類群の重ね描きヒストグラム：横軸bit score、縦軸GTDB参照種数"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif}</style><text x="20" y="26" font-size="17">Selected taxon hit histograms · ${hist.binCount} common bins</text><text x="20" y="48" font-size="12">x: bit score / y: reference species count</text>`;
+ let svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Overlaid bit score histograms for selected taxa"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif}</style><text x="20" y="26" font-size="17">Selected taxon hit histograms · ${hist.binCount} common bins</text><text x="20" y="48" font-size="12">x: bit score / y: reference species count</text>`;
  const ticks=[...new Set(Array.from({length:6},(_,i)=>Math.round(maximum*i/5)))];
  for(const value of ticks)svg+=`<path d="M ${left} ${y(value)} H ${right}" stroke="#ddd"/><text x="${left-9}" y="${y(value)+4}" text-anchor="end" font-size="12">${value.toLocaleString()}</text>`;
  hist.groups.forEach((g,i)=>{
@@ -96,21 +96,21 @@ if(typeof document!=='undefined'){
  function searchTaxa(){const term=el('taxon-search').value.trim().toLowerCase();for(const label of el('taxon-choices').querySelectorAll('label[data-search]'))label.hidden=!label.dataset.search.includes(term);}
  function updateDistribution(){
   const maximum=Number(el('max-taxa').value),floor=Number(el('quality-floor').value),bins=Number(el('bins').value);
-  if(!el('max-taxa').value||!el('quality-floor').value||!Number.isInteger(maximum)||maximum<1||!Number.isFinite(floor)||floor<0||floor>1||!Number.isInteger(bins)||bins<1||bins>200){el('stats').textContent='分類群数は1以上の整数、品質下限は0–1、ビン数は1–200の整数を指定してください。';return;}
+  if(!el('max-taxa').value||!el('quality-floor').value||!Number.isInteger(maximum)||maximum<1||!Number.isFinite(floor)||floor<0||floor>1||!Number.isInteger(bins)||bins<1||bins>200){el('stats').textContent='Enter at least 1 taxon, a quality floor from 0 to 1, and 1–200 bins.';return;}
   catalog=distributionGroups(payload.points,payload.host,activeRank,floor,false,maximum);
   if(!selections.has(activeRank))selections.set(activeRank,new Set(catalog.groups.map(g=>g.key)));
   const selected=selections.get(activeRank),filtered=distributionGroups(payload.points,payload.host,activeRank,floor,el('quality-filter').checked,maximum);
   model=distributionSelect(filtered,selected,catalog);model.binCount=bins;model.mode=el('plot-mode').value;
   el('diagram').innerHTML=distributionSvg(model);
   const support=new Map(filtered.allGroups.map(g=>[g.key,g.n]));
-  el('taxon-choices').innerHTML=catalog.allGroups.map((g,i)=>'<label data-search="'+distributionEscape(g.tax.join(';').toLowerCase())+'" title="'+distributionEscape(g.tax.join(';'))+'"><input type="checkbox" data-index="'+i+'" '+(selected.has(g.key)?'checked':'')+'> '+distributionEscape(g.displayLabel)+(g.host?'（宿主）':'')+' · '+(support.get(g.key)||0).toLocaleString()+'種</label>').join('');
+  el('taxon-choices').innerHTML=catalog.allGroups.map((g,i)=>'<label data-search="'+distributionEscape(g.tax.join(';').toLowerCase())+'" title="'+distributionEscape(g.tax.join(';'))+'"><input type="checkbox" data-index="'+i+'" '+(selected.has(g.key)?'checked':'')+'> '+distributionEscape(g.displayLabel)+(g.host?' (host)':'')+' · '+(support.get(g.key)||0).toLocaleString()+' species</label>').join('');
   searchTaxa();
   for(const button of el('rank-controls').querySelectorAll('[data-rank]'))button.setAttribute('aria-pressed',String(button.dataset.rank===activeRank));
-  el('stats').textContent='表示階層：'+distributionRankNames[activeRank]+' ／ 保存済み '+model.total.toLocaleString()+'参照種 ／ フィルター後 '+model.accepted.toLocaleString()+'種 ／ 図中 '+model.shown.toLocaleString()+'種 ／ 選択 '+model.groups.length+'/'+model.totalGroups+'分類群（非表示 '+model.hiddenGroups+'群）。';
+  el('stats').textContent=distributionRankNames[activeRank]+' · '+model.total.toLocaleString()+' reference species · '+model.accepted.toLocaleString()+' after filtering · '+model.shown.toLocaleString()+' shown · '+model.groups.length+' of '+model.totalGroups+' taxa selected ('+model.hiddenGroups+' hidden)';
   const unknown=payload.points.filter(p=>p.quality===null).length;
-  el('quality-note').textContent='品質下限 '+floor+'。'+(model.filtered?'品質取得済みで下限以上のヒットから度数・中央値・支持数を再計算しています。':'元の比較に使った全有効ヒットから度数・中央値・支持数を計算しています。低品質のヒットも保持します。')+(unknown?' '+unknown.toLocaleString()+'種は品質未取得です。古いDBの一致率を推定して補っていません。':'');
+  el('quality-note').textContent='Quality floor '+floor+'. '+(model.filtered?'Counts, medians, and support include hits with measured quality at or above the floor.':'Counts, medians, and support include all eligible hits.')+(unknown?' Quality is unavailable for '+unknown.toLocaleString()+' species.':'');
   const fmt=v=>v==null?'—':Number(v.toFixed(3)).toString();
-  el('summary').innerHTML=model.groups.map(g=>'<tr>'+[g.displayLabel,g.host?'はい':'いいえ',g.n,fmt(g.min),fmt(g.q1),fmt(g.median),fmt(g.q3),fmt(g.max),g.low,g.unknown].map(v=>'<td>'+distributionEscape(v)+'</td>').join('')+'</tr>').join('');
+  el('summary').innerHTML=model.groups.map(g=>'<tr>'+[g.displayLabel,g.host?'Yes':'No',g.n,fmt(g.min),fmt(g.q1),fmt(g.median),fmt(g.q3),fmt(g.max),g.low,g.unknown].map(v=>'<td>'+distributionEscape(v)+'</td>').join('')+'</tr>').join('');
  }
  for(const button of el('rank-controls').querySelectorAll('[data-rank]'))button.onclick=()=>{activeRank=button.dataset.rank;el('taxon-search').value='';updateDistribution();};
  el('taxon-choices').onchange=e=>{if(!catalog||e.target.dataset.index===undefined)return;const g=catalog.allGroups[Number(e.target.dataset.index)];if(!g)return;const selected=selections.get(activeRank);if(e.target.checked)selected.add(g.key);else selected.delete(g.key);updateDistribution();};

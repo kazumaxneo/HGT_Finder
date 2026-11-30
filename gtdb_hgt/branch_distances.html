@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HGT_Finder · 系統樹の枝長比較</title>
+<title>HGT_Finder · Branch-length comparison</title>
 <style>
 :root{color-scheme:light;--ink:#192c37;--muted:#47616d;--line:#ccd9dd;--focus:#a64431}
 body{margin:0;background:#fff;color:var(--ink);font:15px/1.55 system-ui,sans-serif}
@@ -22,26 +22,26 @@ svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-
 </style>
 </head>
 <body><main>
-<h1>系統樹の枝長比較</h1>
+<h1>Branch-length comparison</h1>
 /* NAV */
-<p class="hint">同じクエリから各参照配列までの枝長を、宿主樹と遺伝子樹で比較します。</p>
+<p class="hint">Compare the distance from the query to each reference in the host and gene trees.</p>
 <div class="controls">
-  <label>遺伝子<select id="gene"></select></label>
-  <label>色分け<select id="rank"></select></label>
-  <label>縦軸<select id="metric"><option value="gene">遺伝子樹の距離</option><option value="residual">残差（観測 − 近似）</option><option value="ratio">比（観測 ÷ 近似）</option></select></label>
+  <label>Gene<select id="gene"></select></label>
+  <label>Color by<select id="rank"></select></label>
+  <label>Y-axis<select id="metric"><option value="gene">Gene-tree distance</option><option value="residual">Residual (observed − fitted)</option><option value="ratio">Ratio (observed ÷ fitted)</option></select></label>
 </div>
 <div class="controls">
-  <label>注目する参照<select id="focus"></select></label>
-  <label>表示する分類群<select id="taxon"></select></label>
-  <label>横軸の上限<input id="xmax" type="number" min="0" step="any" placeholder="全距離"></label>
-  <label class="check"><input id="fit" type="checkbox" checked>近似線</label>
+  <label>Highlight reference<select id="focus"></select></label>
+  <label>Show taxon<select id="taxon"></select></label>
+  <label>X-axis maximum<input id="xmax" type="number" min="0" step="any" placeholder="Full range"></label>
+  <label class="check"><input id="fit" type="checkbox" checked>Fitted line</label>
 </div>
 <p id="stats" aria-live="polite"></p>
 <p id="details" aria-live="polite"></p>
 <div id="plot" class="plot"></div>
-<div class="links"><button id="svg" type="button">表示中の図をSVG保存</button><button id="tsv" type="button">表示中の点をTSV保存</button></div>
-<p class="hint">ビットスコアがある場合、別属の最上位ヒットを丸で強調します。点を選ぶと強調先を変更できます。</p>
-<p class="hint">近似線の傾きは、注目点を外した各参照の「遺伝子距離 ÷ 宿主距離」の中央値です。実測範囲外は破線です。残差と比は候補を調べる目安です。分類群の表示や拡大で近似の計算対象は変わりません。</p>
+<div class="links"><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>
+<p class="hint">When bit scores are available, a ring marks the top hit from another genus. Select a point to change the highlighted reference.</p>
+<p class="hint">The fitted slope is the median gene-to-host distance ratio after excluding the highlighted reference. The dashed line indicates extrapolation. Filtering or zooming changes the view while keeping the fit fixed.</p>
 </main>
 <script>
 /* DATA */

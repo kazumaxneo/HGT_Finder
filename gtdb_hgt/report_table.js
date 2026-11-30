@@ -43,8 +43,8 @@
           button.type = 'button';
           button.className = 'gene-zoom';
           button.dataset.zoomOrf = row.id;
-          button.textContent = value || '位置を表示';
-          button.title = `${row.id} の前後1 kbを含む範囲を見る`;
+          button.textContent = value || 'View locus';
+          button.title = `View ${row.id} and 1 kb on either side`;
           td.append(button);
         } else {
           td.textContent = value;
@@ -62,16 +62,16 @@
       const cell = body.insertRow().insertCell();
       cell.colSpan = root.querySelectorAll('th').length;
       cell.className = 'empty-row';
-      cell.textContent = '該当する遺伝子がありません。';
+      cell.textContent = 'No matching genes.';
     }
     el('prev').disabled = page <= 1;
     el('next').disabled = page >= total;
     el('page').disabled = total === 0;
     el('page').max = Math.max(1, total);
     el('page').value = total ? page : '';
-    el('total').textContent = `/ ${total.toLocaleString('ja-JP')}`;
-    const format = n => n.toLocaleString('ja-JP');
-    el('summary').textContent = visible.length ? `${format(offset + 1)}–${format(offset + visible.length)} / ${format(matches.length)} 件` : '0 件';
+    const format = n => n.toLocaleString('en-US');
+    el('total').textContent = `/ ${format(total)}`;
+    el('summary').textContent = visible.length ? `${format(offset + 1)}–${format(offset + visible.length)} of ${format(matches.length)}` : '0 matches';
   }
 
   el('prev').onclick = () => render(currentPage - 1);

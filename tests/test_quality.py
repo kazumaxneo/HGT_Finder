@@ -139,7 +139,7 @@ class QualityTests(unittest.TestCase):
                 with (root/f"replot/sankey_orfs_{rank}.tsv").open() as f:rows=list(csv.DictReader(f,delimiter="\t"))
                 self.assertEqual(rows[1]["assignment_status"],"low_hit_quality")
                 self.assertAlmostEqual(float(rows[1]["top_hit_quality"]),.331)
-            self.assertIn("品質の下限",(root/"out/sankey.html").read_text())
+            self.assertIn("Quality floor",(root/"out/sankey.html").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":unittest.main()
