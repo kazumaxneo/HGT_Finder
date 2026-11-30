@@ -14,7 +14,7 @@ from urllib.parse import quote
 from Bio import Phylo
 
 from .io import RANKS, canonical_accession, digest, lineage
-from .report_table import REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
+from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
 
 GENUS_INDEX = RANKS.index("genus")
 ORFS_PER_PAGE = 100
@@ -221,13 +221,17 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
         label = labels.get(orf, {})
         gene, product = label.get("gene") or "", label.get("product") or ""
         link = f"{pages[orf]}?orf={quote(orf, safe='')}"
-        rows.append(dict(id=orf, cells=[orf, gene or "—", product, ""], links={3: [["Branch lengths", link]]}))
+        call = label.get("inheritance_call")
+        grade = call if call in INHERITANCE_LABELS else "unresolved"
+        rows.append(dict(id=orf, classification=grade, cells=[INHERITANCE_LABELS[grade], orf, gene or "—", product, ""],
+                         links={4: [["Branch lengths", link]]}))
     summary = f"{len(orfs):,} genes with branch-length plots"
     if input_orfs is not None:
         summary += f" · {input_orfs:,} genes screened"
     status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
                    if status_href else '')
-    table = paginated_table("orfs", ["ORF ID", "Gene", "Annotation", "Plot"], rows)
+    table = paginated_table("orfs", ["Prediction", "ORF ID", "Gene", "Annotation", "Plot"], rows,
+                            classifications=INHERITANCE_LABELS)
     page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Branch lengths by gene</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
 a{{color:#175976}}.report-table td:last-child{{white-space:nowrap}}{TABLE_STYLE}</style>

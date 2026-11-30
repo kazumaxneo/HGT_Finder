@@ -211,6 +211,8 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 メインレポートと枝長比較の遺伝子一覧では、概要の下に遺伝子表を20件ずつ表示します。遺伝子名、ORF ID、注釈で全件を検索でき、「前へ」「次へ」またはページ番号で移動できます。
 
+両方の一覧で **HGT only** を押すと、HGT候補だけを表示します。もう一度押すとフィルターが解除されます。枝長比較の一覧には作図できた遺伝子が含まれ、判定は元のORFスコア表の `inheritance_call` を使います。
+
 HTMLレポートと各図の操作画面は英語です。メインレポートの左端の **Prediction** 列に一次判定を表示し、判定と遺伝子名の検索を組み合わせて絞り込めます。品質・支持条件を満たし、近縁ヒットが `--min-close-species` 以上の遺伝子では、正のORFスコアが `--threshold` 以上なら **HGT**、ORFスコアが0以下で近縁側の最高ビットスコアが遠縁側を上回る場合は **Orthologous** とします。**Orthologous** は垂直遺伝と整合するヒット分布を表します。その他は **Unknown** です。判定はORF単位で、領域の移動平均や枝長図の強調点とは別の値です。`orf_scores.tsv` でも `inheritance_call` として確認できます。
 
 ### ゲノム座標・GC含量・2塩基組成

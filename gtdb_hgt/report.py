@@ -6,14 +6,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .core import inheritance_call
-from .report_table import TABLE_STYLE, paginated_table
-
-
-INHERITANCE_LABELS = {
-    "vertical_compatible": "Orthologous",
-    "hgt_candidate": "HGT",
-    "unresolved": "Unknown",
-}
+from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table
 
 
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
@@ -88,9 +81,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
 <style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
-.report-table td:nth-child(3){white-space:nowrap}.report-table [data-classification] td:first-child{font-weight:650;color:#52636e}
-.report-table [data-classification=hgt_candidate] td:first-child{color:#974124}
-.report-table [data-classification=vertical_compatible] td:first-child{color:#18634f}
+.report-table td:nth-child(3){white-space:nowrap}
 .inheritance-criteria{color:#47616d}.inheritance-criteria summary{cursor:pointer;width:max-content}
 .genome-track{position:relative}.genome-track canvas{height:154px;box-sizing:border-box}.genome-track[data-genome-track=score] canvas{height:210px}
 .track-cursor{position:absolute;top:1px;bottom:28px;width:1px;background:#8298a8;pointer-events:none}.track-legend{margin:.3rem 0 1.1rem;color:#496573}

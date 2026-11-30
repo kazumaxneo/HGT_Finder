@@ -79,6 +79,7 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertIn('["Branch lengths","branch_distances/index.html?orf=orf1"]', page)
             self.assertIn('<tr><th scope="col">Prediction</th>', page)
             self.assertIn('data-role="classification"', page)
+            self.assertIn('data-role="hgt-only" aria-pressed="false">HGT only</button>', page)
             self.assertIn('<html lang="en">', page)
             self.assertIn('>Orthologous (', page)
             self.assertIn('>HGT (', page)
@@ -95,13 +96,17 @@ class BranchDistanceTests(unittest.TestCase):
             folder = self.fixture(base)
             shutil.copytree(folder, folder.parent / "orf 2")
             out = base / "out"
-            labels = {"orf1": {"gene": "control"}, "orf 2": {"gene": "comparison"}}
+            labels = {"orf1": {"gene": "control", "inheritance_call": "vertical_compatible"},
+                      "orf 2": {"gene": "comparison", "inheritance_call": "hgt_candidate"}}
             with patch("gtdb_hgt.branch_distances.ORFS_PER_PAGE", 1):
                 result = plot_branch_distances(folder.parent, out, orfs=list(labels), labels=labels)
             self.assertEqual(result["orf_pages"], {"orf1": "pages/001.html", "orf 2": "pages/002.html"})
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('["Branch lengths","pages/002.html?orf=orf%202"]', index)
             self.assertIn('"page_size":20', index)
+            self.assertIn('data-role="hgt-only"', index)
+            self.assertIn('<option value="hgt_candidate">HGT (1)</option>', index)
+            self.assertIn('"id":"orf 2","classification":"hgt_candidate","cells":["HGT","orf 2"', index)
             self.assertIn('href="../index.html"', (out / "pages/002.html").read_text(encoding="utf-8"))
             data = json.loads((out / "branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual([entry["orf_id"] for entry in data["entries"]], list(labels))

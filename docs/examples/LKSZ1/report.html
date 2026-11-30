@@ -3,15 +3,18 @@
 <style>.report-table{margin:1.2rem 0 2rem}.table-tools,.pagination{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}
 .table-tools{justify-content:space-between;margin:.65rem 0}.table-tools input,.table-tools select{font:inherit;padding:.3rem .45rem}
 .table-filters{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}
+.table-filters .quick-filter{border:0;background:transparent;color:#974124;font:inherit;font-weight:650;text-decoration:underline;padding:.25rem 0;cursor:pointer}
+.table-filters .quick-filter[aria-pressed=true]{color:#64301e;text-decoration-thickness:2px}
 .table-tools input[type=search]{width:min(16rem,75vw)}.table-tools input[type=number]{width:4.5em}
 .pagination button{border:0;background:transparent;color:#14628f;font:inherit;text-decoration:underline;padding:.25rem 0;cursor:pointer}
 .pagination button:disabled{color:#60727c;text-decoration:none;cursor:default}.table-overflow{overflow-x:auto}
 .report-table table{width:100%;border-collapse:collapse;background:white}.report-table th,.report-table td{padding:.42rem .55rem;border-bottom:1px solid #d5e1e8;text-align:left;vertical-align:top}
 .report-table th{background:#f1f6f8;white-space:nowrap}.report-table td:first-child,.report-table td:nth-child(2){white-space:nowrap}
-.report-table .row-summary{color:#47616d;font-variant-numeric:tabular-nums}.report-table .empty-row{text-align:center;padding:1.2rem}.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
-.report-table td:nth-child(3){white-space:nowrap}.report-table [data-classification] td:first-child{font-weight:650;color:#52636e}
+.report-table [data-classification] td:first-child{font-weight:650;color:#52636e}
 .report-table [data-classification=hgt_candidate] td:first-child{color:#974124}
 .report-table [data-classification=vertical_compatible] td:first-child{color:#18634f}
+.report-table .row-summary{color:#47616d;font-variant-numeric:tabular-nums}.report-table .empty-row{text-align:center;padding:1.2rem}.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
+.report-table td:nth-child(3){white-space:nowrap}
 .inheritance-criteria{color:#47616d}.inheritance-criteria summary{cursor:pointer;width:max-content}
 .genome-track{position:relative}.genome-track canvas{height:154px;box-sizing:border-box}.genome-track[data-genome-track=score] canvas{height:210px}
 .track-cursor{position:absolute;top:1px;bottom:28px;width:1px;background:#8298a8;pointer-events:none}.track-legend{margin:.3rem 0 1.1rem;color:#496573}
@@ -29,7 +32,7 @@
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least 0.15.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
 <p>Both Orthologous and HGT require quality and support checks and hits in at least 3 close reference species.</p></details><div class="report-table" data-report-table>
-<div class="table-tools"><div class="table-filters"><label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label><label>Prediction <select data-role="classification"><option value="">All (3,306)</option><option value="vertical_compatible">Orthologous (374)</option><option value="hgt_candidate">HGT (299)</option><option value="unresolved">Unknown (2,633)</option></select></label></div>
+<div class="table-tools"><div class="table-filters"><button class="quick-filter" type="button" data-role="hgt-only" aria-pressed="false">HGT only</button><label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label><label>Prediction <select data-role="classification"><option value="">All (3,306)</option><option value="vertical_compatible">Orthologous (374)</option><option value="hgt_candidate">HGT (299)</option><option value="unresolved">Unknown (2,633)</option></select></label></div>
 <nav class="pagination" aria-label="Gene table pages"><button type="button" data-role="prev">Previous</button>
 <label>Page <input type="number" min="1" step="1" data-role="page"></label>
 <span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">Next</button></nav>
@@ -115,12 +118,19 @@
   el('next').onclick = () => render(currentPage + 1);
   el('page').onchange = event => render(event.target.valueAsNumber);
   const classification = el('classification');
+  const hgtOnly = el('hgt-only');
+  const hgt = 'hgt_candidate';
   function filter() {
     matches = matchingRows(indexed, el('search').value, classification?.value);
+    if (hgtOnly) hgtOnly.setAttribute('aria-pressed', String(classification.value === hgt));
     render(1);
   }
   el('search').oninput = filter;
   if (classification) classification.onchange = filter;
+  if (hgtOnly) hgtOnly.onclick = () => {
+    classification.value = classification.value === hgt ? '' : hgt;
+    filter();
+  };
   render(1);
 }());
 </script></div><section class="genome-view" aria-labelledby="genome-view">

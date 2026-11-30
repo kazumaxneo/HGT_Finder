@@ -78,11 +78,18 @@
   el('next').onclick = () => render(currentPage + 1);
   el('page').onchange = event => render(event.target.valueAsNumber);
   const classification = el('classification');
+  const hgtOnly = el('hgt-only');
+  const hgt = 'hgt_candidate';
   function filter() {
     matches = matchingRows(indexed, el('search').value, classification?.value);
+    if (hgtOnly) hgtOnly.setAttribute('aria-pressed', String(classification.value === hgt));
     render(1);
   }
   el('search').oninput = filter;
   if (classification) classification.onchange = filter;
+  if (hgtOnly) hgtOnly.onclick = () => {
+    classification.value = classification.value === hgt ? '' : hgt;
+    filter();
+  };
   render(1);
 }());
