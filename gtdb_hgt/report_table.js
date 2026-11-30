@@ -35,7 +35,17 @@
       tr.dataset.id = row.id;
       row.cells.forEach((value, i) => {
         const td = tr.insertCell();
-        td.textContent = value;
+        if (row.zoom === i) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'gene-zoom';
+          button.dataset.zoomOrf = row.id;
+          button.textContent = value || '位置を表示';
+          button.title = `${row.id} の前後1 kbを含む範囲を見る`;
+          td.append(button);
+        } else {
+          td.textContent = value;
+        }
         for (const [label, url] of row.links?.[i] ?? []) {
           if (td.childNodes.length) td.append(' · ');
           const a = document.createElement('a');

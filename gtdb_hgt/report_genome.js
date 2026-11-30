@@ -1,0 +1,301 @@
+(function () {
+  'use strict';
+
+  function geneBounds(gene, length) {
+    return [Math.max(1, gene.start - 1000), Math.min(length, gene.end + 1000)];
+  }
+
+  function windowsInView(values, size, step, from, to) {
+    const first = (size + 1) / 2;
+    const start = Math.max(0, Math.ceil((from - first) / step));
+    const end = Math.min(values.length - 1, Math.floor((to - first) / step));
+    const points = [];
+    for (let i = start; i <= end; i++) points.push([first + step * i, values[i]]);
+    return points;
+  }
+
+  if (typeof module !== 'undefined') module.exports = {geneBounds, windowsInView};
+  if (typeof document === 'undefined') return;
+
+  const el = id => document.getElementById(id);
+  const data = JSON.parse(el('genome-track-data').textContent);
+  const byContig = new Map();
+  for (const orf of data.orfs) {
+    if (!byContig.has(orf.contig)) byContig.set(orf.contig, []);
+    byContig.get(orf.contig).push(orf);
+  }
+  const orfsById = new Map(data.orfs.map(orf => [orf.orf_id, orf]));
+  const trackElements = [...document.querySelectorAll('[data-genome-track]')];
+  const int = n => Math.round(n).toLocaleString('ja-JP');
+  const number = (n, decimals = 3) => Number.isFinite(n) ? n.toFixed(decimals) : 'NA';
+  const middle = gene => (gene.start + gene.end) / 2;
+  const selectedContig = () => el('contig').value;
+  const contigDNA = () => data.composition?.contigs[selectedContig()];
+  const contigORFs = () => byContig.get(selectedContig()) ?? [];
+  const contigLength = () => contigDNA()?.length ?? contigORFs().reduce((end, gene) => Math.max(end, gene.end), 0);
+  let selected = null;
+  let visibleGenes = [];
+  let view = null;
+
+  function scaleCanvas(element, low, high, digits) {
+    const canvas = element.querySelector('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    const left = 66, right = Math.max(left + 1, width - 18), top = 14, bottom = height - 29;
+    const x = bp => left + (bp - view.from) / (view.to - view.from) * (right - left);
+    const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+    ctx.font = '12px system-ui';
+    ctx.fillStyle = '#47616d';
+    ctx.textAlign = 'right';
+    ctx.strokeStyle = '#e0e8ed';
+    for (let i = 0; i <= 4; i++) {
+      const value = low + (high - low) * i / 4;
+      ctx.beginPath();
+      ctx.moveTo(left, y(value));
+      ctx.lineTo(right, y(value));
+      ctx.stroke();
+      ctx.fillText(number(value, digits), left - 8, y(value) + 4);
+    }
+    for (let i = 0; i <= 4; i++) {
+      const bp = view.from + (view.to - view.from) * i / 4;
+      ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
+      if (width > 430 || i === 0 || i === 4) ctx.fillText(int(bp) + (i === 4 ? ' bp' : ''), x(bp), bottom + 20);
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, bottom - top);
+    ctx.clip();
+    return {ctx, x, y, top, bottom, left, right, canvas};
+  }
+
+  function spans(axis) {
+    const {ctx, x, top, bottom} = axis;
+    ctx.fillStyle = 'rgba(223, 157, 37, .11)';
+    for (const [contig, start, end] of data.regions) {
+      if (contig === view.contig && start <= view.to && end >= view.from) {
+        ctx.fillRect(x(start), top, Math.max(1, x(end) - x(start)), bottom - top);
+      }
+    }
+    if (selected?.contig === view.contig && !selected.chart_excluded) {
+      ctx.fillStyle = 'rgba(41, 96, 155, .15)';
+      ctx.fillRect(x(selected.start), top, Math.max(1, x(selected.end) - x(selected.start)), bottom - top);
+    }
+  }
+
+  function horizontal(axis, value, color, dash) {
+    const {ctx, left, right, y} = axis;
+    if (!Number.isFinite(value)) return;
+    ctx.strokeStyle = color;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(left, y(value));
+    ctx.lineTo(right, y(value));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function line(axis, series, color) {
+    const {ctx, x, y} = axis;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    let continuation = false;
+    for (const [bp, value] of series) {
+      if (value === null) { continuation = false; continue; }
+      if (continuation) ctx.lineTo(x(bp), y(value));
+      else ctx.moveTo(x(bp), y(value));
+      continuation = true;
+    }
+    ctx.stroke();
+    if (series.filter(p => p[1] !== null).length === 1) {
+      const [bp, value] = series.find(p => p[1] !== null);
+      ctx.fillStyle = color;
+      ctx.fillRect(x(bp) - 2, y(value) - 2, 4, 4);
+    }
+  }
+
+  function drawScores(element) {
+    const [low, high] = visibleGenes.reduce(([a, b], gene) => {
+      const values = [gene.orf_score, gene.window_score].filter(Number.isFinite);
+      return [Math.min(a, ...values), Math.max(b, ...values)];
+    }, [-.2, Math.max(.4, data.threshold)]);
+    const padding = (high - low) * .05;
+    const axis = scaleCanvas(element, low - padding, high + padding, 2);
+    spans(axis);
+    horizontal(axis, data.threshold, '#b67a20', [5, 4]);
+    const {ctx, x, y} = axis;
+    ctx.fillStyle = '#7891a4';
+    ctx.beginPath();
+    for (const gene of visibleGenes) {
+      if (!Number.isFinite(gene.orf_score)) continue;
+      ctx.moveTo(x(middle(gene)) + 2, y(gene.orf_score));
+      ctx.arc(x(middle(gene)), y(gene.orf_score), 2, 0, 2 * Math.PI);
+    }
+    ctx.fill();
+    const average = [];
+    let previous = null;
+    for (const gene of visibleGenes) {
+      if (previous && gene.start - previous.end - 1 > data.max_gap) average.push([middle(gene), null]);
+      average.push([middle(gene), gene.window_score]);
+      previous = gene;
+    }
+    line(axis, average, '#1573a3');
+    ctx.restore();
+    return axis;
+  }
+
+  function drawComposition(element, dna, size) {
+    const metric = element.dataset.genomeTrack;
+    const window = dna?.windows[size];
+    const isGC = metric === 'gc';
+    const series = window ? windowsInView(window[metric], size, window.step, view.from, view.to) : [];
+    const valid = series.map(p => p[1]).filter(Number.isFinite);
+    const band = isGC ? window?.gc_band : null;
+    const limits = [isGC ? dna?.gc : window?.delta_upper, ...(band ?? []), ...valid].filter(Number.isFinite);
+    const low = limits.reduce((a, b) => Math.min(a, b), isGC ? 100 : 0);
+    const high = limits.reduce((a, b) => Math.max(a, b), 0);
+    const padding = Math.max(isGC ? 1 : .01, (high - low) * .08);
+    const min = isGC && limits.length ? Math.max(0, low - padding) : 0;
+    const max = limits.length ? (isGC ? Math.min(100, high + padding) : high + padding) : (isGC ? 100 : .2);
+    const axis = scaleCanvas(element, min, max, isGC ? 1 : 2);
+    const {ctx, left, right, top, y} = axis;
+    if (band) {
+      ctx.fillStyle = '#edf2f5';
+      ctx.fillRect(left, y(band[1]), right - left, y(band[0]) - y(band[1]));
+    }
+    spans(axis);
+    if (isGC) horizontal(axis, dna?.gc, '#637985', [4, 3]);
+    else horizontal(axis, window?.delta_upper, '#987ca5', [4, 3]);
+    line(axis, series, isGC ? '#058178' : '#77408e');
+    if (!valid.length) {
+      ctx.fillStyle = '#47616d';
+      ctx.textAlign = 'left';
+      ctx.fillText(dna ? 'この表示範囲で描ける窓がありません。' : 'このコンティグの塩基配列がありません。', left + 10, top + 22);
+    }
+    ctx.restore();
+    return axis;
+  }
+
+  function draw() {
+    const size = Number(el('track-window')?.value);
+    const from = el('from').valueAsNumber, to = el('to').valueAsNumber;
+    const length = contigLength();
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to <= from || to > length) {
+      el('view-location').textContent = `表示範囲を 1〜${int(length)} bp に設定してください。`;
+      return;
+    }
+    view = {contig: selectedContig(), from, to, size};
+    visibleGenes = contigORFs().filter(gene => !gene.chart_excluded && gene.start <= to && gene.end >= from);
+    const dna = contigDNA();
+    const latest = selected ? `${selected.gene || selected.orf_id}（${int(selected.start)}–${int(selected.end)} bp） ｜ ` : '';
+    el('view-location').textContent = `${latest}${view.contig}  ${int(from)}–${int(to)} bp`;
+    if (size) el('window-summary').textContent = `${int(size)} bp窓 ／ ${int(size / 4)} bp刻み` +
+        (dna?.gc != null ? ` ／ コンティグ全体のGC ${number(dna.gc, 2)}%` : '');
+    for (const element of trackElements) {
+      const axis = element.dataset.genomeTrack === 'score' ? drawScores(element) : drawComposition(element, dna, size);
+      element.axis = axis;
+      element.querySelector('.track-cursor').hidden = true;
+    }
+    el('hover').textContent = 'グラフにカーソルを合わせると、同じ座標で各指標を確認できます。';
+  }
+
+  function extent() {
+    selected = null;
+    const length = contigLength();
+    el('from').max = el('to').max = length;
+    el('from').value = 1;
+    el('to').value = length;
+    draw();
+  }
+
+  function zoomToGene(gene, scroll) {
+    if (!gene) return;
+    el('contig').value = gene.contig;
+    selected = gene;
+    const length = contigLength();
+    el('from').max = el('to').max = length;
+    const [from, to] = geneBounds(gene, length);
+    el('from').value = from;
+    el('to').value = to;
+    draw();
+    if (scroll) {
+      el('genome-view').scrollIntoView({block: 'start'});
+      el('genome-view').focus({preventScroll: true});
+    }
+  }
+
+  function pointerBP(element, event) {
+    const {left, right, canvas} = element.axis;
+    const px = event.clientX - canvas.getBoundingClientRect().left - canvas.clientLeft;
+    if (px < left || px > right) return null;
+    return view.from + (px - left) / (right - left) * (view.to - view.from);
+  }
+
+  function nearestGene(element, bp) {
+    let closest = null;
+    let pixels = 8;
+    const {x} = element.axis;
+    for (const gene of visibleGenes) {
+      const distance = Math.abs(x(middle(gene)) - x(bp));
+      if (distance <= pixels) {
+        closest = gene;
+        pixels = distance;
+      }
+    }
+    return closest;
+  }
+
+  function hover(element, event) {
+    if (!view || !element.axis) return;
+    const bp = pointerBP(element, event);
+    for (const track of trackElements) {
+      const cursor = track.querySelector('.track-cursor');
+      cursor.hidden = bp === null;
+      if (bp !== null) cursor.style.left = `${track.axis.x(bp) + track.axis.canvas.clientLeft}px`;
+    }
+    if (bp === null) return;
+    const gene = nearestGene(element, bp);
+    const lines = [`${view.contig}  ${int(bp)} bp`];
+    if (gene) {
+      lines.push(`${gene.orf_id} ${gene.gene || ''}  ${int(gene.start)}–${int(gene.end)} bp`, gene.product || '',
+          `ORFスコア ${number(gene.orf_score)} ／ 移動平均 ${number(gene.window_score)}${gene.donor_label ? ` ／ ${gene.donor_label}` : ''}`,
+          gene.flags);
+    }
+    const window = contigDNA()?.windows[view.size];
+    if (window) {
+      const i = Math.round((bp - (view.size + 1) / 2) / window.step);
+      const from = 1 + i * window.step, to = from + view.size - 1;
+      if (i >= 0 && i < window.gc.length && bp >= from && bp <= to) {
+        lines.push(`窓 ${int(from)}–${int(to)} bp  ／  GC ${number(window.gc[i], 2)}%  ／  組成のずれ ${number(window.delta[i])}`);
+      }
+    }
+    el('hover').textContent = lines.filter(Boolean).join('\n');
+  }
+
+  el('draw').onclick = draw;
+  el('reset').onclick = extent;
+  el('contig').onchange = extent;
+  if (el('track-window')) el('track-window').onchange = draw;
+  window.addEventListener('resize', draw);
+  for (const element of trackElements) {
+    const canvas = element.querySelector('canvas');
+    canvas.addEventListener('pointermove', event => hover(element, event));
+    canvas.addEventListener('pointerleave', () => {
+      for (const track of trackElements) track.querySelector('.track-cursor').hidden = true;
+    });
+    if (element.dataset.genomeTrack === 'score') canvas.onclick = event => {
+      const bp = pointerBP(element, event);
+      if (bp !== null) zoomToGene(nearestGene(element, bp), false);
+    };
+  }
+  document.addEventListener('click', event => {
+    const action = event.target.closest('[data-zoom-orf]');
+    if (action) zoomToGene(orfsById.get(action.dataset.zoomOrf), true);
+  });
+  extent();
+}());

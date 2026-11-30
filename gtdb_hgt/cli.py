@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import __version__
 from .branch_distances import parse_focal_points, plot_branch_distances
+from .composition import composition_tracks
 from .core import collect_hits, score_genes, self_scores, smooth_and_regions
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
@@ -53,6 +54,7 @@ def add_inference_options(p, *, required=False):
 
 
 def add_analysis(p):
+    p.add_argument("--query-dna", type=Path, help="Query genome FASTA or GenBank for sequence composition tracks")
     p.add_argument("--taxonomy", type=Path, required=True, help="GTDB taxonomy TSV/gz; actual genomes in the search DB")
     q = p.add_mutually_exclusive_group(required=True)
     q.add_argument("--query-taxonomy", help="Seven-rank GTDB lineage for the host genome")
@@ -173,6 +175,11 @@ def parser():
 
 def validate(a):
     infer = bool(getattr(a, "reference_faa", None))
+    if getattr(a, "query_dna", None):
+        if not a.query_dna.is_file():
+            raise ValueError("--query-dna must be an existing FASTA or GenBank file")
+        if getattr(a, "genbank", None):
+            raise ValueError("--genbank already supplies the query DNA; use --query-dna with saved hits or query proteins")
     if hasattr(a, "phylogeny_dir"):
         if infer and a.phylogeny_dir:
             raise ValueError("Choose either --reference-faa for inference or --phylogeny-dir for existing trees")
@@ -234,6 +241,8 @@ def analyze(a, folder: Path):
     if not taxa:
         raise ValueError("No reference genomes after filtering")
     genes = read_genes(a.genes)
+    dna_source = a.query_dna or getattr(a, "genbank", None)
+    composition = composition_tracks(dna_source, genes) if dna_source else None
     if a.distribution_orf:
         unknown_orfs = set(a.distribution_orf) - {g["orf_id"] for g in genes}
         if unknown_orfs:
@@ -319,8 +328,11 @@ def analyze(a, folder: Path):
                                                orfs=selected, focus=a.focal_points, taxonomies=taxa,
                                                labels=available)
         manifest["branch_distances"] = dict(index="branch_distances/index.html", **branch_report)
+    if composition:
+        manifest["composition"] = dict(query_dna=str(dna_source.resolve()), query_dna_sha256=digest(dna_source),
+                                       window_sizes_bp=composition["sizes"], contigs=list(composition["contigs"]))
     dump_json(folder / "run.json", manifest)
-    write_report(folder / "report.html", scored, regions, manifest)
+    write_report(folder / "report.html", scored, regions, manifest, composition=composition)
     for warning in warnings:
         print("WARNING: " + warning, file=sys.stderr)
     print(json.dumps(manifest["counts"], ensure_ascii=False))

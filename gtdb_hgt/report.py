@@ -8,7 +8,7 @@ from . import __version__
 from .report_table import TABLE_STYLE, paginated_table
 
 
-def write_report(path: Path, scores, regions, manifest):
+def write_report(path: Path, scores, regions, manifest, *, composition=None):
     fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
               "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
               "window_donor_agreement", "top_hit_pident", "top_hit_qcov", "top_hit_scov", "top_hit_quality", "quality_status", "flags"]
@@ -35,13 +35,15 @@ def write_report(path: Path, scores, regions, manifest):
             page = distances.get("orf_pages", {}).get(orf)
             href = ((Path(distances["index"]).parent / page).as_posix() if page else distances["index"])
             links.append(["枝長比較", href + "?orf=" + encoded_orf])
-        rows.append(dict(id=orf, cells=values, links={0: links} if links else {}))
+        zoom = 1 if r.get("gene") else 0
+        rows.append(dict(id=orf, cells=values, links={0: links} if links else {}, zoom=zoom))
     gene_table = paginated_table("genes", headings, rows)
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
-               for r in scores if r["orf_id"] not in chart_exclusions]
-    # Escape HTML/script terminators in user-provided annotations.
-    data = json.dumps(compact, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("&", "\\u0026")
+               for r in scores]
+    for row in compact:
+        if row["orf_id"] in chart_exclusions:
+            row["chart_excluded"] = True
     region_rows = ''.join('<tr>' + ''.join('<td>' + html.escape(str(r.get(k, ""))) + '</td>' for k in
                           ("region_id", "contig", "start", "end", "n_orfs", "mean_window_score", "donor_taxon")) + '</tr>' for r in regions)
     options = ''.join('<option>' + html.escape(c) + '</option>' for c in sorted({r["contig"] for r in scores}))
@@ -63,32 +65,60 @@ def write_report(path: Path, scores, regions, manifest):
         resources = '<p>' + ' · '.join(f'<a href="{html.escape(href, quote=True)}">{text}</a>'
                                       for href, text in resource_links) + '</p>'
     plot_count = f'<div><b>{len(plotted_orfs):,}</b>枝長比較図を作成したORF</div>' if distances else ''
-    chart_note = '<p>環状配列の起点をまたぐCDSは遺伝子一覧に掲載しています。</p>' if chart_exclusions else ''
+    genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
     page = '''<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
-<style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(3){min-width:14em}</style>
+<style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(3){min-width:14em}
+.genome-track{position:relative}.genome-track canvas{height:154px;box-sizing:border-box}.genome-track[data-genome-track=score] canvas{height:210px}
+.track-cursor{position:absolute;top:1px;bottom:28px;width:1px;background:#8298a8;pointer-events:none}.track-legend{margin:.3rem 0 1.1rem;color:#496573}
+.genome-view h3{margin:1.1rem 0 .3rem}.genome-view #view-location{margin:.25rem 0;color:#325571}.genome-view #window-summary{color:#496573}
+.report-table .gene-zoom{padding:0;border:0;background:transparent;color:#14628f;font:inherit;text-decoration:underline;cursor:pointer}
+</style>
 <main><header><h1>HGT_Finder · ''' + version + '''</h1><p>ORFの類似性分布と連続領域の探索</p></header>
 <div class="notice">スコアはHGT確率ではありません。候補系統は類似配列を持つ参照系統で、歴史的ドナーを確定するものではありません。近縁ヒット未検出は、生物学的な遺伝子の不在を証明しません。</div>
 <p><strong>参照DB：</strong>''' + label + '''</p>
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORF</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>windowに使用できるORF</div><div><b>''' + f'{len(regions):,}' + '''</b>仮の閾値で選んだ候補領域</div>''' + plot_count + '''</div>
 <p>近縁の境界：''' + html.escape(manifest["parameters"]["close_rank"]) + ''' ／ 候補系統の集計単位：''' + html.escape(manifest["parameters"]["donor_rank"]) + ''' ／ window：''' + str(manifest["parameters"]["window"]) + ''' ORF ／ 仮の領域閾値：''' + str(manifest["parameters"]["threshold"]) + '''</p>
 ''' + resources + '''
-<h2>遺伝子一覧</h2>''' + gene_table + '''
-<h2>ゲノム上のスコア</h2>
-''' + chart_note + '''
-<div class="controls"><label>contig <select id="contig">''' + options + '''</select></label><label>開始bp <input id="from" type="number" min="1"></label><label>終了bp <input id="to" type="number" min="1"></label><button id="draw">範囲を表示</button><button id="reset">contig全体</button></div>
-<canvas id="plot"></canvas><p class="legend">灰色の点：ORFスコア ／ 青い線：移動平均 ／ 橙の破線：候補領域の仮の閾値。NAは描画しません。</p><div id="hover">点の近くにカーソルを置くとORF情報を表示します。</div>
+<h2 id="gene-list">遺伝子一覧</h2><p>遺伝子名を選ぶと、前後1 kbを含む範囲をグラフで表示します。</p>''' + gene_table + genome_view + '''
 <h2>候補領域</h2><p>境界は移動平均で選ばれたORFの範囲です。転移の切断点を推定したものではありません。</p><div class="scroll"><table><tr><th>領域</th><th>contig</th><th>開始</th><th>終了</th><th>ORF数</th><th>平均windowスコア</th><th>候補系統</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORFスコアTSV</a> · <a href="regions.tsv">候補領域TSV</a> · <a href="taxon_summaries.tsv">分類群別ヒット分布TSV</a> · <a href="run.json">パラメーター・入力・実行記録</a></p></main>
-<script>
-const data=''' + data + ''';
-const threshold=''' + json.dumps(manifest["parameters"]["threshold"]) + ''';
-const maxGap=''' + json.dumps(manifest['parameters']['max_gap_bp']) + ''';
-const $=id=>document.getElementById(id);let displayed=[];let points=[];
-function extent(){const a=data.filter(r=>r.contig===$('contig').value);$('from').value=a.reduce((v,r)=>Math.min(v,r.start),Infinity);$('to').value=a.reduce((v,r)=>Math.max(v,r.end),-Infinity);}
-function draw(){const a=Number($('from').value),b=Number($('to').value);if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a){$('hover').textContent='開始・終了座標を確認してください。';return;}displayed=data.filter(r=>r.contig===$('contig').value&&r.end>=a&&r.start<=b);const c=$('plot'),dpr=window.devicePixelRatio||1;c.width=c.clientWidth*dpr;c.height=280*dpr;const ctx=c.getContext('2d');ctx.scale(dpr,dpr);const w=c.clientWidth,h=280,left=55,right=w-15,top=20,bottom=h-35;const vals=displayed.flatMap(r=>[r.orf_score,r.window_score]).filter(v=>v!==null);const lo=vals.reduce((v,s)=>Math.min(v,s),-.2),hi=vals.reduce((v,s)=>Math.max(v,s),Math.max(.4,threshold));const x=v=>left+(v-a)/(b-a)*(right-left),y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);ctx.font='12px system-ui';ctx.fillStyle='#516879';for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4;ctx.strokeStyle='#e3eaf0';ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(right,y(v));ctx.stroke();ctx.fillText(v.toFixed(2),4,y(v)+4);}ctx.fillText(a.toLocaleString(),left,bottom+23);ctx.fillText(b.toLocaleString()+' bp',Math.max(left,right-110),bottom+23);ctx.setLineDash([5,4]);ctx.strokeStyle='#c9901e';ctx.beginPath();ctx.moveTo(left,y(threshold));ctx.lineTo(right,y(threshold));ctx.stroke();ctx.setLineDash([]);points=[];for(const r of displayed){const xx=x((r.start+r.end)/2);if(r.orf_score!==null){ctx.fillStyle='#8298a8';ctx.beginPath();ctx.arc(xx,y(r.orf_score),2,0,7);ctx.fill();}points.push({r,x:xx});}ctx.strokeStyle='#1274aa';ctx.lineWidth=2;ctx.beginPath();let prev=null;for(const r of displayed){if(r.window_score===null){prev=null;continue;}const xx=x((r.start+r.end)/2),yy=y(r.window_score);if(prev&&r.start-prev.end-1<=maxGap)ctx.lineTo(xx,yy);else ctx.moveTo(xx,yy);prev=r;}ctx.stroke();}
-$('draw').onclick=draw;$('reset').onclick=()=>{extent();draw();};$('contig').onchange=()=>{extent();draw();};window.addEventListener('resize',draw);
-$('plot').onmousemove=e=>{const x=e.clientX-$('plot').getBoundingClientRect().left;const p=points.reduce((a,b)=>!a||Math.abs(b.x-x)<Math.abs(a.x-x)?b:a,null);if(p)$('hover').textContent=p.r.orf_id+' '+(p.r.gene||'')+' '+p.r.start+'–'+p.r.end+' bp\\n'+(p.r.product||'')+'\\nORF='+p.r.orf_score+' / window='+p.r.window_score+' / '+(p.r.donor_label||'')+' / '+(p.r.flags||'');};
-extent();draw();
-</script></html>'''
+</html>'''
     path.write_text(page, encoding="utf-8")
+
+
+def genome_tracks_html(options, orfs, regions, parameters, composition, chart_exclusions):
+    data = dict(orfs=orfs, regions=[[r["contig"], int(r["start"]), int(r["end"])] for r in regions],
+                threshold=parameters["threshold"], max_gap=parameters["max_gap_bp"], composition=composition)
+    payload = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
+    script = Path(__file__).with_name("report_genome.js").read_text(encoding="utf-8")
+    notes = '<p>環状配列の起点をまたぐCDSは遺伝子一覧で確認できます。</p>' if chart_exclusions else ''
+    window = ''
+    extra_tracks = ''
+    if composition:
+        windows = ''.join(f'<option value="{size}"{" selected" if size == 1000 else ""}>{size:,} bp</option>'
+                          for size in composition["sizes"])
+        window = f'<label>塩基組成の窓幅 <select id="track-window">{windows}</select></label>'
+        extra_tracks = '''<h3>GC含量 (%)</h3>
+<div class="genome-track" data-genome-track="gc"><canvas aria-label="窓ごとのGC含量"></canvas><span class="track-cursor" hidden></span></div>
+<p class="track-legend">破線はコンティグ全体のGC含量、灰色帯は同じ窓幅でのGC含量の中央95%です。</p>
+<h3>隣り合う2塩基の組成のずれ（δ）</h3>
+<div class="genome-track" data-genome-track="delta"><canvas aria-label="窓ごとのジヌクレオチド組成のずれ"></canvas><span class="track-cursor" hidden></span></div>
+<p class="track-legend">塩基の比率を考慮しても、2塩基の並び方がコンティグ全体と異なるほど値が高くなります。破線は全窓の95パーセンタイルです。</p>
+<p class="track-legend">帯と破線はコンティグ内の分布の目安です。高いORFスコアと塩基組成の偏りが重なる領域を確認できます。</p>'''
+    else:
+        extra_tracks = '<p>クエリの塩基配列がある実行では、GC含量と2塩基組成も表示できます。</p>'
+    return f'''<section class="genome-view" aria-labelledby="genome-view">
+<h2 id="genome-view" tabindex="-1">ゲノム座標で見るHGT候補</h2>
+{notes}
+<div class="controls"><label>コンティグ <select id="contig">{options}</select></label>
+<label>開始bp <input id="from" type="number" min="1"></label><label>終了bp <input id="to" type="number" min="1"></label>
+<button id="draw" type="button">範囲を表示</button><button id="reset" type="button">コンティグ全体</button>{window}</div>
+<p id="view-location" aria-live="polite"></p><p id="window-summary"></p>
+<h3>類似性に基づく一次選別スコア</h3>
+<div class="genome-track" data-genome-track="score"><canvas id="plot" aria-label="ゲノム座標ごとのORFスコア"></canvas><span class="track-cursor" hidden></span></div>
+<p class="track-legend">灰色の点はORFスコア、青線は移動平均、橙の破線は一次選別の領域閾値です。淡い橙は候補領域、青い帯は選んだ遺伝子です。</p>
+{extra_tracks}
+<div id="hover"></div><p><a href="#gene-list">遺伝子一覧に戻る</a></p>
+</section><script type="application/json" id="genome-track-data">{payload}</script><script>{script}</script>'''
