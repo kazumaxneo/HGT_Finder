@@ -20,7 +20,7 @@ class BranchDistanceTests(unittest.TestCase):
         with (folder / "tips.tsv").open("w", encoding="utf-8") as table:
             table.write("tip_id\trole\tgtdb_taxonomy\tbitscore\n")
             for tip, genus, score in [("Q", "Host", 0), ("A", "Host" if scored else "Far", 410),
-                                      ("B", "Extra", 320), ("C", "Far", 320), ("D", "", 990), ("H", "Far", 999)]:
+                                      ("B", "Host" if scored else "Extra", 320), ("C", "Far", 320), ("D", "", 990), ("H", "Far", 999)]:
                 role = "query" if tip == "Q" else ""
                 bitscore = score if scored else ""
                 table.write(f"{tip}\t{role}\td__Bacteria;p__P;c__C;o__O;f__F;g__{genus};s__{genus} {tip}\t{bitscore}\n")
@@ -59,7 +59,8 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertNotIn("</script><script>test</script>", page)
             self.assertIn("/* SCRIPT */", page)
             data = json.loads((out / "branch_distances.json").read_text(encoding="utf-8"))
-            self.assertIsNone(data["entries"][0]["focus"])
+            self.assertEqual(data["entries"][0]["focus"], "B")
+            self.assertEqual(data["entries"][0]["focus_source"], "nearest_gene_distance")
 
     def test_analysis_links_supplied_tree_report_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -77,9 +78,9 @@ class BranchDistanceTests(unittest.TestCase):
                   "--query-genome", "Q", "--missing-close", "na"])
             page = (output / "report.html").read_text(encoding="utf-8")
             self.assertIn('["Branch lengths","branch_distances/index.html?orf=orf1"]', page)
-            self.assertIn('<tr><th scope="col">Prediction</th>', page)
+            self.assertIn('data-sort-column="0">Prediction', page)
             self.assertIn('data-role="classification"', page)
-            self.assertIn('data-role="hgt-only" aria-pressed="false">HGT only</button>', page)
+            self.assertNotIn('data-role="hgt-only"', page)
             self.assertIn('<html lang="en">', page)
             self.assertIn('>Orthologous (', page)
             self.assertIn('>HGT (', page)
@@ -88,7 +89,7 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertTrue((output / "branch_distances/index.html").exists())
             data = json.loads((output / "branch_distances/branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual(data["entries"][0]["focus"], "B")
-            self.assertEqual(data["entries"][0]["focus_source"], "top_intergenus_bitscore")
+            self.assertEqual(data["entries"][0]["focus_source"], "nearest_gene_distance")
 
     def test_large_reports_link_to_each_gene_page(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -104,12 +105,19 @@ class BranchDistanceTests(unittest.TestCase):
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('["Branch lengths","pages/002.html?orf=orf%202"]', index)
             self.assertIn('"page_size":20', index)
-            self.assertIn('data-role="hgt-only"', index)
+            self.assertIn('data-role="classification"', index)
             self.assertIn('<option value="hgt_candidate">HGT (1)</option>', index)
             self.assertIn('"id":"orf 2","classification":"hgt_candidate","cells":["HGT","orf 2"', index)
             self.assertIn('href="../index.html"', (out / "pages/002.html").read_text(encoding="utf-8"))
             data = json.loads((out / "branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual([entry["orf_id"] for entry in data["entries"]], list(labels))
+            self.assertEqual(data["orf_tree_pages"], {"orf 2": "gene_trees/00002.html"})
+            self.assertIn('["Gene tree","gene_trees/00002.html"]', index)
+            self.assertNotIn("tree_page", data["entries"][0])
+            self.assertEqual(data["entries"][1]["tree_page"], "../gene_trees/00002.html")
+            tree = out / data["orf_tree_pages"]["orf 2"]
+            self.assertIn("B · Highlighted reference", tree.read_text(encoding="utf-8").replace(" [B]", ""))
+            self.assertEqual(tree.with_suffix(".nwk").read_bytes(), (folder / "gene.nwk").read_bytes())
 
     def test_rejects_incomplete_branch_lengths_and_invalid_focus(self):
         with tempfile.TemporaryDirectory() as directory:

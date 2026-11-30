@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {fitDistances, modelFor, svgFor, pointsTsv} = require('../gtdb_hgt/branch_distances.js');
 
 const ranks = ['domain', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
-const entry = {orf_id: 'orf1', query: 'Q', focus: 'A', focus_source: 'top_intergenus_bitscore', points: [
+const entry = {orf_id: 'orf1', query: 'Q', focus: 'A', focus_source: 'nearest_gene_distance', points: [
     ['Q', 0, 0, 'Host'],
     ['A', .1, .02, 'Far'],
     ['B', .2, .2, 'Far'],
@@ -19,7 +19,7 @@ assert.equal(focus.residual, -.08);
 assert.equal(model.points.length, 3);
 const rendered = svgFor(model);
 assert.match(rendered.svg, /Observed − fitted distance/);
-assert.match(rendered.svg, /Top hit from another genus \(circled\) · A · 20% of fitted distance/);
+assert.match(rendered.svg, /Closest in gene tree \(circled\) · A · 20% of fitted distance/);
 assert.match(rendered.svg, /r="9.5" fill="white" stroke="#a64431"/);
 assert.match(pointsTsv(rendered.points), /expected\tresidual\tratio/);
 const ungrouped = modelFor(entry, 'family', ranks, 'A', 'gene', '*', .25, true);

@@ -2,6 +2,7 @@
   'use strict';
 
   const normalize = value => String(value ?? '').normalize('NFKC').toLowerCase();
+  const collator = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
 
   function matchingRows(rows, query, classification = '') {
     const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
@@ -17,7 +18,18 @@
     return {page, total, offset, rows: rows.slice(offset, offset + pageSize)};
   }
 
-  if (typeof module !== 'undefined') module.exports = {normalize, matchingRows, pageFor};
+  function sortedRows(rows, column, descending) {
+    const value = row => row.sort_values?.[column] ?? row.cells[column];
+    const missing = v => v == null || v === '' || v === 'NA' || v === '—';
+    return [...rows].sort((a, b) => {
+      const x = value(a), y = value(b);
+      if (missing(x) || missing(y)) return Number(missing(x)) - Number(missing(y));
+      const order = typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(x, y);
+      return descending ? -order : order;
+    });
+  }
+
+  if (typeof module !== 'undefined') module.exports = {normalize, matchingRows, pageFor, sortedRows};
   if (typeof document === 'undefined') return;
 
   const root = document.currentScript.closest('[data-report-table]');
@@ -25,8 +37,11 @@
   const {rows, page_size: pageSize} = JSON.parse(el('data').textContent);
   const indexed = rows.map(row => ({...row, key: normalize([row.id, ...row.cells].join(' '))}));
   const body = root.querySelector('tbody');
+  const sortButtons = [...root.querySelectorAll('[data-sort-column]')];
   let matches = indexed;
   let currentPage = 1;
+  let sortColumn = null;
+  let descending = false;
 
   function render(requested) {
     const {page, total, offset, rows: visible} = pageFor(matches, requested, pageSize);
@@ -78,18 +93,26 @@
   el('next').onclick = () => render(currentPage + 1);
   el('page').onchange = event => render(event.target.valueAsNumber);
   const classification = el('classification');
-  const hgtOnly = el('hgt-only');
-  const hgt = 'hgt_candidate';
   function filter() {
     matches = matchingRows(indexed, el('search').value, classification?.value);
-    if (hgtOnly) hgtOnly.setAttribute('aria-pressed', String(classification.value === hgt));
+    if (sortColumn !== null) matches = sortedRows(matches, sortColumn, descending);
     render(1);
   }
   el('search').oninput = filter;
   if (classification) classification.onchange = filter;
-  if (hgtOnly) hgtOnly.onclick = () => {
-    classification.value = classification.value === hgt ? '' : hgt;
-    filter();
-  };
+  for (const button of sortButtons) {
+    button.onclick = () => {
+      const column = Number(button.dataset.sortColumn);
+      descending = sortColumn === column && !descending;
+      sortColumn = column;
+      for (const other of sortButtons) {
+        other.parentElement.removeAttribute('aria-sort');
+        other.querySelector('span').textContent = '';
+      }
+      button.parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+      button.querySelector('span').textContent = descending ? '↓' : '↑';
+      filter();
+    };
+  }
   render(1);
 }());

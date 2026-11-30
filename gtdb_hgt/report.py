@@ -22,6 +22,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     rows = []
     distances = manifest.get("branch_distances", {})
     plotted_orfs = set(distances.get("orf_ids", []))
+    tree_pages = distances.get("orf_tree_pages", {})
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
     if adaptive:
@@ -48,9 +49,13 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             links.append(["Branch lengths", href + "?orf=" + encoded_orf])
         call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
         grade = call if call in INHERITANCE_LABELS else "unresolved"
+        if grade == "hgt_candidate" and orf in tree_pages:
+            links.append(["Gene tree", (Path(distances["index"]).parent / tree_pages[orf]).as_posix()])
+        sort_values = {i + 1: r[f] for i, f in enumerate(fields)
+                       if isinstance(r.get(f), (int, float)) and not (adaptive and f in scored_species_fields)}
         zoom = 2 if r.get("gene") else 1
         rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
-                         links={1: links} if links else {}, zoom=zoom))
+                         links={1: links} if links else {}, zoom=zoom, sort_values=sort_values))
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
     median_criteria = ""
     if adaptive:
@@ -118,7 +123,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
 <p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + '''</p>
 ''' + summary + resources + '''
-<h2 id="gene-list">Genes</h2><p>Select a gene name to view its sequence coordinates and 1 kb on either side.</p>''' + criteria + gene_table + genome_view + '''
+<h2 id="gene-list">Genes</h2><p>Select a column heading to sort, or a gene name to view its sequence coordinates and 1 kb on either side.</p>''' + criteria + gene_table + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
 </html>'''

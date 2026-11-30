@@ -13,10 +13,10 @@ from urllib.parse import quote
 
 from Bio import Phylo
 
+from .gene_tree_view import write_gene_tree
 from .io import RANKS, canonical_accession, digest, lineage
 from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
 
-GENUS_INDEX = RANKS.index("genus")
 ORFS_PER_PAGE = 100
 
 
@@ -75,10 +75,19 @@ def read_tips(path, orf, taxonomies):
     return metadata, queries
 
 
+def nearest_gene_reference(points, query):
+    return min((point for point in points if point["tip"] != query),
+               key=lambda point: (point["gene"], point["tip"]))["tip"]
+
+
+def find_gene_tree(folder):
+    return next((folder / name for name in ("gene.nwk", "full.fasttree.nwk")
+                 if (folder / name).is_file()), None)
+
+
 def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
     orf = folder.name
-    gene_path = next((folder / name for name in ("gene.nwk", "full.fasttree.nwk")
-                      if (folder / name).is_file()), None)
+    gene_path = find_gene_tree(folder)
     if gene_path is None:
         raise ValueError(f"{orf}: gene.nwk or full.fasttree.nwk is missing")
     if shared_host:
@@ -115,14 +124,9 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
         genome, tax, bitscore = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None))
         points.append(dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS],
                            host=x[tip], gene=y[tip], bitscore=bitscore))
-    focus_source = "manual" if focus is not None else None
-    query_genus = next(point for point in points if point["tip"] == query)["taxonomy"][GENUS_INDEX]
-    if focus is None and query_genus:
-        other_genera = (point for point in points if point["bitscore"] is not None
-                       and point["taxonomy"][GENUS_INDEX] not in ("", query_genus))
-        best_hit = max(other_genera, key=lambda point: point["bitscore"], default=None)
-        if best_hit is not None:
-            focus, focus_source = best_hit["tip"], "top_intergenus_bitscore"
+    focus_source = "manual" if focus is not None else "nearest_gene_distance"
+    if focus is None:
+        focus = nearest_gene_reference(points, query)
     label = labels.get(orf, {})
     return dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
                 query=query, focus=focus, focus_source=focus_source, points=points,
@@ -178,7 +182,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     if paged:
         (out / "pages").mkdir()
     summary = dict(orfs=len(selected), orf_ids=selected, shared_reference_tips=0)
-    pages = {}
+    pages, tree_pages = {}, {}
     status_link = ''
     if status_href:
         status_link = f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
@@ -188,20 +192,30 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             subset = selected[offset:offset + ORFS_PER_PAGE]
             entries = [read_pair(folders[orf], shared_host, query_tip, focus.get(orf), taxonomies, labels)
                        for orf in subset]
+            path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
+            for index, entry in enumerate(entries, start=offset + 1):
+                orf = entry["orf_id"]
+                if labels.get(orf, {}).get("inheritance_call") == "hgt_candidate":
+                    tree_page = f"gene_trees/{index:05d}.html"
+                    tree_pages[orf] = tree_page
+                    entry["tree_page"] = ("../" if paged else "") + tree_page
+                    write_gene_tree(out / tree_page, find_gene_tree(folders[orf]), entry,
+                                    f"../{path}?orf={quote(orf, safe='')}")
             summary["shared_reference_tips"] += sum(len(entry["points"]) - 1 for entry in entries)
             if offset:
                 detail.write(',\n')
             detail.write(',\n'.join(json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in entries))
-            path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
             if paged:
                 pages.update(dict.fromkeys(subset, path))
             nav = '<p><a href="../index.html">Back to gene list</a></p>' if paged else status_link
             write_plot_page(out / path, entries, nav)
         if paged:
             summary["orf_pages"] = pages
+        if tree_pages:
+            summary["orf_tree_pages"] = tree_pages
         detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
     if paged:
-        write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs)
+        write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs, tree_pages=tree_pages)
     return summary
 
 
@@ -215,7 +229,7 @@ def write_plot_page(path, entries, nav=""):
     path.write_text(page, encoding="utf-8")
 
 
-def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None):
+def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None, *, tree_pages=None):
     rows = []
     for orf in orfs:
         label = labels.get(orf, {})
@@ -223,15 +237,18 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
         link = f"{pages[orf]}?orf={quote(orf, safe='')}"
         call = label.get("inheritance_call")
         grade = call if call in INHERITANCE_LABELS else "unresolved"
+        links = [["Branch lengths", link]]
+        if grade == "hgt_candidate" and orf in (tree_pages or {}):
+            links.append(["Gene tree", tree_pages[orf]])
         rows.append(dict(id=orf, classification=grade, cells=[INHERITANCE_LABELS[grade], orf, gene or "—", product, ""],
-                         links={4: [["Branch lengths", link]]}))
+                         links={4: links}))
     summary = f"{len(orfs):,} genes with branch-length plots"
     if input_orfs is not None:
         summary += f" · {input_orfs:,} genes screened"
     status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
                    if status_href else '')
     table = paginated_table("orfs", ["Prediction", "ORF ID", "Gene", "Annotation", "Plot"], rows,
-                            classifications=INHERITANCE_LABELS)
+                            classifications=INHERITANCE_LABELS, unsortable=(4,))
     page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Branch lengths by gene</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
 a{{color:#175976}}.report-table td:last-child{{white-space:nowrap}}{TABLE_STYLE}</style>

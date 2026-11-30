@@ -39,8 +39,8 @@ svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-
 <p id="stats" aria-live="polite"></p>
 <p id="details" aria-live="polite"></p>
 <div id="plot" class="plot"></div>
-<div class="links"><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>
-<p class="hint">When bit scores are available, a ring marks the top hit from another genus. Select a point to change the highlighted reference.</p>
+<div class="links"><a id="gene-tree" hidden>View gene tree</a><button id="svg" type="button">Save plot as SVG</button><button id="tsv" type="button">Save displayed points as TSV</button></div>
+<p class="hint">The ring marks the reference with the shortest gene-tree distance from the query, including references in the same genus. Select a point to change the highlighted reference.</p>
 <p class="hint">The fitted slope is the median gene-to-host distance ratio after excluding the highlighted reference. The dashed line indicates extrapolation. Filtering or zooming changes the view while keeping the fit fixed.</p>
 </main>
 <script>

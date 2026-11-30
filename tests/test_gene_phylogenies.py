@@ -50,7 +50,7 @@ class GenePhylogenyTests(unittest.TestCase):
             self.assertEqual(statuses, {"orf1": "plotted", "orf2": "insufficient_references", "orf3": "no_query_sequence"})
             payload = json.loads((out / "branch_distances/branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual(payload["orf_ids"], ["orf1"])
-            self.assertEqual(payload["entries"][0]["focus"], "B")
+            self.assertEqual(payload["entries"][0]["focus"], "A")
 
     def test_reverse_search_rejects_ties_and_short_top_alignments(self):
         with tempfile.TemporaryDirectory() as directory:

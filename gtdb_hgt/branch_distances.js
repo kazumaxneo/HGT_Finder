@@ -5,8 +5,8 @@
   const fmt = n => Number(n.toPrecision(4)).toString();
   const escape = text => String(text).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
   const speciesName = point => point.taxonomy[6]?.replace(/^s__/, '') || point.genome;
-  const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'top_intergenus_bitscore';
-  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Top hit from another genus' : 'Selected reference';
+  const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'nearest_gene_distance';
+  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Closest in gene tree' : 'Selected reference';
   const percentOfFit = point => Number.isFinite(point.ratio) ? `${fmt(100 * point.ratio)}%` : '';
 
   function fitDistances(entry, focus) {
@@ -173,6 +173,10 @@
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
     }
     focus.value = item.focus || '';
+    const tree = el('gene-tree');
+    tree.hidden = !item.tree_page;
+    if (item.tree_page) tree.setAttribute('href', item.tree_page);
+    else tree.removeAttribute('href');
     el('xmax').value = '';
     populateTaxa();
     render();
@@ -182,10 +186,14 @@
     if (!point) return;
     const fitted = point.expected === null ? '' : ` · Fitted ${fmt(point.expected)} · Residual ${fmt(point.residual)}`;
     const ratio = point.isFocus ? percentOfFit(point) : '';
-    const score = point.isFocus && Number.isFinite(point.bitscore) ? ` · Bit score ${fmt(point.bitscore)}` : '';
+    const score = !point.isQuery && Number.isFinite(point.bitscore) ? ` · Bit score ${fmt(point.bitscore)}` : '';
+    const query = entry().points.find(p => p.tip === entry().query);
+    const genus = taxonKey(point, 5), queryGenus = taxonKey(query, 5);
+    const genusNote = !point.isQuery && genus && queryGenus
+      ? (genus === queryGenus ? ' · Same genus as query' : ' · Different genus from query') : '';
     const role = point.isFocus ? `${focusLabel(entry(), point.tip)}  ·  ` : '';
     const name = point.isQuery ? 'Query' : speciesName(point);
-    el('details').textContent = `${role}${name} [${point.tip}] · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
+    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
   }
 
   function render() {
