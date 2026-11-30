@@ -249,6 +249,8 @@ def analyze(a, folder: Path):
     genes = read_genes(a.genes)
     dna_source = a.query_dna or getattr(a, "genbank", None)
     composition = composition_tracks(dna_source, genes) if dna_source else None
+    origin_spanning_orfs = set((composition or {}).get("origin_spanning", {}))
+    origin_spanning_orfs.update(g["orf_id"] for g in genes if g.get("origin_spanning") == "True")
     if a.distribution_orf:
         unknown_orfs = set(a.distribution_orf) - {g["orf_id"] for g in genes}
         if unknown_orfs:
@@ -280,7 +282,7 @@ def analyze(a, folder: Path):
     if usable == 0:
         raise ValueError("No taxonomy-mapped eligible hits for any ORF. Check ID mapping, taxonomy, self exclusions and coverage filters.")
     scored, regions = smooth_and_regions(scored, a.window, a.min_valid, a.threshold,
-                                         a.max_gap_bp, a.min_region_orfs)
+                                         a.max_gap_bp, a.min_region_orfs, origin_spanning_orfs=origin_spanning_orfs)
     for row in scored:
         row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
     tsv_write(folder / "orf_scores.tsv", scored)
@@ -303,6 +305,8 @@ def analyze(a, folder: Path):
                 "inputs": {"hits": str(a.hits.resolve()), "self_hits": str(a.self_hits.resolve()),
                            "genes": str(a.genes.resolve()), "taxonomy": str(a.taxonomy.resolve()),
                            "taxonomy_sha256": digest(a.taxonomy), "genes_sha256": digest(a.genes)}}
+    if origin_spanning_orfs:
+        manifest["linear_window_origin_crossing_orfs"] = sorted(origin_spanning_orfs)
     if a.subject_map:
         manifest["inputs"]["subject_map"] = str(a.subject_map.resolve())
     if a.hit_distributions or a.distribution_orf:

@@ -108,6 +108,13 @@ def read_genes(path: Path) -> list[dict]:
     return sorted(rows, key=lambda r: (r["contig"], r["start"], r["end"], r["orf_id"]))
 
 
+def origin_spanning_parts(location, contig_length):
+    if location is None or len(location.parts) < 2:
+        return []
+    parts = sorted((int(part.start) + 1, int(part.end)) for part in location.parts)
+    return parts if parts[0][0] == 1 and parts[-1][1] == contig_length else []
+
+
 def prepare_genbank(source: Path, out: Path) -> dict:
     from Bio import SeqIO
     records = []
@@ -116,6 +123,7 @@ def prepare_genbank(source: Path, out: Path) -> dict:
     seen = set()
     with open_text(source) as handle:
         for record in SeqIO.parse(handle, "genbank"):
+            circular = record.annotations.get("topology") == "circular"
             for index, feature in enumerate(record.features):
                 if feature.type != "CDS":
                     continue
@@ -135,7 +143,8 @@ def prepare_genbank(source: Path, out: Path) -> dict:
                     excluded.append({**row, "reason": "empty_translation"})
                     continue
                 records.append((orf, seq))
-                genes.append({**row, "protein_length": len(seq)})
+                genes.append({**row, "protein_length": len(seq),
+                              "origin_spanning": circular and bool(origin_spanning_parts(feature.location, len(record)))})
     if not genes:
         raise ValueError("No translated CDS in GenBank")
     out.mkdir(parents=True, exist_ok=True)

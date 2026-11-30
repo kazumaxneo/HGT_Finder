@@ -140,9 +140,10 @@ def genome_tracks_html(options, orfs, regions, parameters, composition, chart_ex
     script = Path(__file__).with_name("report_genome.js").read_text(encoding="utf-8")
     notes = ''
     if composition and composition.get("origin_spanning"):
-        notes = '<p>Origin-spanning genes open across the circular contig boundary.</p>'
+        notes = ('<p>Origin-spanning genes open across the circular contig boundary. '
+                 'They receive an ORF prediction and are excluded from linear moving averages.</p>')
     elif chart_exclusions:
-        notes = '<p>See the gene table for CDS features that cross the circular origin.</p>'
+        notes = '<p>Origin-spanning genes receive an ORF prediction and are excluded from linear moving averages.</p>'
     window = ''
     extra_tracks = ''
     if composition:

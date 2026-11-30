@@ -2,7 +2,7 @@
 
 from Bio import SeqIO
 
-from .io import open_text
+from .io import open_text, origin_spanning_parts
 
 
 WINDOW_SIZES = (500, 1000, 5000, 10000)
@@ -93,14 +93,14 @@ def composition_tracks(path, scores):
             entry["circular"] = True
             candidates = starts_at_origin.get(name, {})
             for index, feature in enumerate(record.features):
-                if feature.type != "CDS" or feature.location is None or len(feature.location.parts) < 2:
+                if feature.type != "CDS":
                     continue
                 qualifiers = feature.qualifiers
                 orf = qualifiers.get("locus_tag", qualifiers.get("protein_id", [f"{name}_{index}"]))[0]
                 if candidates.get(orf) != len(record):
                     continue
-                parts = sorted((int(part.start) + 1, int(part.end)) for part in feature.location.parts)
-                if parts[0][0] == 1 and parts[-1][1] == len(record):
+                parts = origin_spanning_parts(feature.location, len(record))
+                if parts:
                     origin_spanning[orf] = parts
     if not contigs:
         raise ValueError("No contig IDs match between query DNA and the ORF coordinates")

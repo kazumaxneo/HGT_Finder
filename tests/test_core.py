@@ -168,6 +168,20 @@ class WindowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             smooth_and_regions([], window=4)
 
+    def test_origin_spanning_orf_does_not_enter_linear_windows(self):
+        origin = self.row(1, -.2, start=1)
+        origin.update(end=4000, close_hit_species=4, top_hit_group="close")
+        next_gene = self.row(2, .1)
+        scores, regions = smooth_and_regions([origin, next_gene], window=3, min_valid=1,
+                                             origin_spanning_orfs={"q1"})
+        self.assertFalse(scores[0]["eligible_for_window"])
+        self.assertIsNone(scores[0]["window_score"])
+        self.assertEqual(inheritance_call(scores[0], .15, 3), "vertical_compatible")
+        self.assertEqual(inheritance_call(dict(scores[0], eligible_for_orf_call=False), .15, 3), "unresolved")
+        self.assertEqual(next_gene["window_score"], .1)
+        self.assertEqual(next_gene["window_orfs"], 1)
+        self.assertEqual(regions, [])
+
 
 class DefaultTests(unittest.TestCase):
     def test_user_defaults(self):

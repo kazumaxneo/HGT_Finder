@@ -8,6 +8,7 @@ from Bio.SeqFeature import CompoundLocation, SeqFeature, SimpleLocation
 from Bio.SeqRecord import SeqRecord
 
 from gtdb_hgt.composition import composition_tracks, contig_composition
+from gtdb_hgt.io import prepare_genbank, read_genes
 
 
 class CompositionTests(unittest.TestCase):
@@ -43,8 +44,11 @@ class CompositionTests(unittest.TestCase):
             path = Path(directory) / "query.gb"
             record = SeqRecord(Seq("AGCT" * 1000), id="ctg", annotations={"molecule_type": "DNA", "topology": "circular"})
             record.features.append(SeqFeature(CompoundLocation([SimpleLocation(3900, 4000), SimpleLocation(0, 20)]),
-                                              type="CDS", qualifiers={"locus_tag": ["wrapped"]}))
+                                              type="CDS", qualifiers={"locus_tag": ["wrapped"], "translation": ["MK"]}))
             SeqIO.write(record, path, "genbank")
             tracks = composition_tracks(path, [dict(orf_id="wrapped", contig="ctg", start=1, end=4000)])
             self.assertTrue(tracks["contigs"]["ctg"]["circular"])
             self.assertEqual(tracks["origin_spanning"]["wrapped"], [(1, 20), (3901, 4000)])
+            output = Path(directory) / "prepared"
+            prepare_genbank(path, output)
+            self.assertEqual(read_genes(output / "genes.tsv")[0]["origin_spanning"], "True")

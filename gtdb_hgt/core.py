@@ -252,7 +252,8 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "top_hit_evalue": top.get("evalue") if top else None,
                        "top_hit_quality": top_quality, "donor_top_hit_quality": donor_quality,
                        "min_hit_quality": min_hit_quality, "quality_status": quality_status,
-                       "eligible_for_window": eligible, "flags": ";".join(flags), "top_hit_group": top_group,
+                       "eligible_for_orf_call": eligible, "eligible_for_window": eligible,
+                       "flags": ";".join(flags), "top_hit_group": top_group,
                        **{key: counts[q][key] for key in ("raw_hits", "eligible_protein_hits", "filtered_alignment", "unknown_taxonomy", "excluded_self")}})
     return scored, summaries
 
@@ -261,7 +262,8 @@ def inheritance_call(row, threshold, min_close_species):
     """Give an ORF-level screening label from the existing similarity evidence."""
     score = row.get("orf_score")
     close_hits = row.get("close_hit_species") or 0
-    if score is None or not row.get("eligible_for_window") or close_hits < min_close_species:
+    eligible = row.get("eligible_for_orf_call", row.get("eligible_for_window"))
+    if score is None or not eligible or close_hits < min_close_species:
         return "unresolved"
     if score > 0 and score >= threshold:
         return "hgt_candidate"
@@ -271,7 +273,7 @@ def inheritance_call(row, threshold, min_close_species):
 
 
 def smooth_and_regions(scored, window=5, min_valid=3, threshold=0.15,
-                       max_gap_bp=10000, min_region_orfs=3):
+                       max_gap_bp=10000, min_region_orfs=3, *, origin_spanning_orfs=()):
     if window < 1 or window % 2 == 0:
         raise ValueError("Window size must be a positive odd number")
     if not 1 <= min_valid <= window:
@@ -280,8 +282,19 @@ def smooth_and_regions(scored, window=5, min_valid=3, threshold=0.15,
         raise ValueError("min-region-orfs must be positive")
     # Split at contig boundaries and at large intergenic gaps. Circular origin
     # wrapping is not assumed. Edge windows are clipped and explicitly marked.
+    origin_spanning_orfs = set(origin_spanning_orfs)
     blocks, block = [], []
     for row in sorted(scored, key=lambda r: (r["contig"], r["start"], r["end"], r["orf_id"])):
+        if row["orf_id"] in origin_spanning_orfs:
+            row.setdefault("eligible_for_orf_call", row["eligible_for_window"])
+            flag = "circular_origin_ineligible_for_linear_windows"
+            flags = row.get("flags", "").split(";")
+            if flag not in flags:
+                row["flags"] = ";".join(filter(None, [*flags, flag]))
+            row.update(eligible_for_window=False, window_score=None, window_orfs=None,
+                       window_valid_orfs=None, window_edge=None, window_start=None, window_end=None,
+                       window_donor_taxon="", window_donor_agreement=None, region_candidate=False)
+            continue
         if block and (row["contig"] != block[-1]["contig"] or row["start"] - block[-1]["end"] - 1 > max_gap_bp):
             blocks.append(block)
             block = []
