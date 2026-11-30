@@ -14,6 +14,7 @@ from urllib.parse import quote
 from Bio import Phylo
 
 from .io import RANKS, canonical_accession, digest, lineage
+from .report_table import REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
 
 GENUS_INDEX = RANKS.index("genus")
 ORFS_PER_PAGE = 100
@@ -141,7 +142,7 @@ def parse_focal_points(values):
 
 
 def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=None,
-                          focus=None, taxonomies=None, labels=None, status_href=None):
+                          focus=None, taxonomies=None, labels=None, status_href=None, input_orfs=None):
     """Render all saved tree pairs by default; a selection can be given by ORF ID."""
     root, out = Path(root), Path(out)
     if out.exists() and any(out.iterdir()):
@@ -162,18 +163,20 @@ def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=Non
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
         staged = Path(tmp) / "plots"
-        summary = write_plot_pages(staged, selected, folders, shared_host, query_tip, focus, taxonomies, labels, status_href)
+        summary = write_plot_pages(staged, selected, folders, shared_host, query_tip, focus, taxonomies, labels,
+                                   status_href, input_orfs)
         if out.is_dir():
             out.rmdir()
         staged.rename(out)
     return summary
 
 
-def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxonomies, labels, status_href):
+def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxonomies, labels,
+                     status_href, input_orfs):
     template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
     js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
     out.mkdir()
-    paged = len(selected) > ORFS_PER_PAGE
+    paged = len(selected) > min(ORFS_PER_PAGE, REPORT_PAGE_SIZE)
     if paged:
         (out / "pages").mkdir()
     summary = dict(orfs=len(selected), orf_ids=selected, shared_reference_tips=0)
@@ -204,31 +207,25 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             summary["orf_pages"] = pages
         detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
     if paged:
-        write_plot_index(out / "index.html", selected, pages, labels, status_link)
+        write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs)
     return summary
 
 
-def write_plot_index(path, orfs, pages, labels, status_link):
+def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None):
     rows = []
     for orf in orfs:
         label = labels.get(orf, {})
-        name = label.get("gene") or label.get("product") or ""
-        rows.append(f'<li><a href="{pages[orf]}?orf={quote(orf, safe="")}">{html.escape(orf)}</a> '
-                    f'{html.escape(name)}</li>')
+        gene, product = label.get("gene") or "", label.get("product") or ""
+        link = f"{pages[orf]}?orf={quote(orf, safe='')}"
+        rows.append(dict(id=orf, cells=[orf, gene or "—", product, ""], links={3: [["枝長比較", link]]}))
+    summary = f"{len(orfs):,} 遺伝子の散布図"
+    if input_orfs is not None:
+        summary += f" ／ 解析対象 {input_orfs:,} 遺伝子"
+    status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">全ORFの作図状況（TSV）</a></p>'
+                   if status_href else '')
+    table = paginated_table("orfs", ["ORF ID", "遺伝子", "注釈", "図"], rows)
     page = f'''<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>遺伝子ごとの枝長比較</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:940px;margin:32px auto;padding:0 18px}} a{{color:#175976}} input{{font:inherit;padding:6px}}</style>
-<h1>遺伝子ごとの枝長比較</h1><p>{len(orfs):,} 遺伝子の散布図</p>{status_link}
-<label>遺伝子名・ORF IDで検索 <input id="search" type="search"></label>
-<p id="count" aria-live="polite"></p><ul id="orfs">{''.join(rows)}</ul>
-<script>
-const rows = [...document.querySelectorAll('#orfs li')];
-const search = document.getElementById('search');
-search.oninput = () => {{
-  const query = search.value.trim().toLowerCase();
-  let count = 0;
-  for (const row of rows) {{ row.hidden = !row.textContent.toLowerCase().includes(query); if (!row.hidden) count++; }}
-  document.getElementById('count').textContent = `${{count.toLocaleString()}} 遺伝子を表示`;
-}};
-search.oninput();
-</script></html>'''
+<title>遺伝子ごとの枝長比較</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
+a{{color:#175976}}.report-table td:last-child{{white-space:nowrap}}{TABLE_STYLE}</style>
+<main><h1>遺伝子ごとの枝長比較</h1><p>{summary}</p>{status_link}{table}</main></html>'''
     path.write_text(page, encoding="utf-8")

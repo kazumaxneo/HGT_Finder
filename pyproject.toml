@@ -21,4 +21,4 @@ gtdb-hgt = "gtdb_hgt.cli:main"
 include = ["gtdb_hgt*"]
 
 [tool.setuptools.package-data]
-gtdb_hgt = ["sankey.js", "distribution.js", "branch_distances.html", "branch_distances.js"]
+gtdb_hgt = ["sankey.js", "distribution.js", "branch_distances.html", "branch_distances.js", "report_table.js"]

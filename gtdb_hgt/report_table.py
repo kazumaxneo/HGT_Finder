@@ -1,0 +1,32 @@
+"""Offline HTML tables with a searchable, paginated view."""
+
+import html
+import json
+from pathlib import Path
+
+
+REPORT_PAGE_SIZE = 20
+
+TABLE_STYLE = """.report-table{margin:1.2rem 0 2rem}.table-tools,.pagination{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}
+.table-tools{justify-content:space-between;margin:.65rem 0}.table-tools input{font:inherit;padding:.3rem .45rem}
+.table-tools input[type=search]{width:min(16rem,75vw)}.table-tools input[type=number]{width:4.5em}
+.pagination button{border:0;background:transparent;color:#14628f;font:inherit;text-decoration:underline;padding:.25rem 0;cursor:pointer}
+.pagination button:disabled{color:#60727c;text-decoration:none;cursor:default}.table-overflow{overflow-x:auto}
+.report-table table{width:100%;border-collapse:collapse;background:white}.report-table th,.report-table td{padding:.42rem .55rem;border-bottom:1px solid #d5e1e8;text-align:left;vertical-align:top}
+.report-table th{background:#f1f6f8;white-space:nowrap}.report-table td:first-child,.report-table td:nth-child(2){white-space:nowrap}
+.report-table .row-summary{color:#47616d;font-variant-numeric:tabular-nums}.report-table .empty-row{text-align:center;padding:1.2rem}"""
+
+
+def paginated_table(table_id, headings, rows):
+    payload = json.dumps(dict(rows=rows, page_size=REPORT_PAGE_SIZE), ensure_ascii=False, allow_nan=False,
+                         separators=(",", ":")).replace("<", "\\u003c").replace("&", "\\u0026")
+    header = "".join(f'<th scope="col">{html.escape(name)}</th>' for name in headings)
+    script = Path(__file__).with_name("report_table.js").read_text(encoding="utf-8")
+    return f'''<div class="report-table" data-report-table>
+<div class="table-tools"><label>遺伝子名・ORF IDで検索 <input type="search" data-role="search" placeholder="nifK / NPUN_RS…"></label>
+<nav class="pagination" aria-label="遺伝子一覧のページ"><button type="button" data-role="prev">前へ</button>
+<label>ページ <input type="number" min="1" step="1" data-role="page"></label>
+<span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">次へ</button></nav>
+<span class="row-summary" data-role="summary" aria-live="polite"></span></div>
+<div class="table-overflow"><table id="{html.escape(table_id, quote=True)}"><thead><tr>{header}</tr></thead><tbody></tbody></table></div>
+<script type="application/json" data-role="data">{payload}</script><script>{script}</script></div>'''

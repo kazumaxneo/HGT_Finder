@@ -357,7 +357,8 @@ def infer_and_plot(a, run_dir, out, labels, *, report_root=None):
         plotted = set(selected)
         focus = {orf: tip for orf, tip in getattr(a, "focal_points", {}).items() if orf in plotted}
         summary = plot_branch_distances(trees, out / "branch_distances", host_tree=a.host_tree,
-                                        orfs=selected, focus=focus, labels=labels, status_href="../orf_status.tsv")
+                                        orfs=selected, focus=focus, labels=labels, status_href="../orf_status.tsv",
+                                        input_orfs=len(labels))
         summary["index"] = (out / "branch_distances/index.html").relative_to(report_root).as_posix()
     summary["status_tsv"] = (out / "orf_status.tsv").relative_to(report_root).as_posix()
     summary["input_orfs"] = len(labels)

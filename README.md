@@ -209,6 +209,8 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 `branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
 
+メインレポートと枝長比較の遺伝子一覧では、概要の下に遺伝子表を20件ずつ表示します。遺伝子名、ORF ID、注釈で全件を検索でき、「前へ」「次へ」またはページ番号で移動できます。
+
 ### 保存済みの遺伝子樹を可視化する
 
 `run` または `analyze` に `--phylogeny-dir` を渡すと、対応するORFの散布図を既定で作成します。メインレポートの各ORFにある「枝長比較」から開けます。系統樹はNewickで用意します。

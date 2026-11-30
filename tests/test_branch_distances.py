@@ -76,7 +76,7 @@ class BranchDistanceTests(unittest.TestCase):
                   "--genes", str(base / "genes.tsv"), "--taxonomy", str(base / "tax.tsv"),
                   "--query-genome", "Q", "--missing-close", "na"])
             page = (output / "report.html").read_text(encoding="utf-8")
-            self.assertIn('href="branch_distances/index.html?orf=orf1"', page)
+            self.assertIn('["枝長比較","branch_distances/index.html?orf=orf1"]', page)
             self.assertTrue((output / "branch_distances/index.html").exists())
             data = json.loads((output / "branch_distances/branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual(data["entries"][0]["focus"], "B")
@@ -92,7 +92,9 @@ class BranchDistanceTests(unittest.TestCase):
             with patch("gtdb_hgt.branch_distances.ORFS_PER_PAGE", 1):
                 result = plot_branch_distances(folder.parent, out, orfs=list(labels), labels=labels)
             self.assertEqual(result["orf_pages"], {"orf1": "pages/001.html", "orf 2": "pages/002.html"})
-            self.assertIn('href="pages/002.html?orf=orf%202"', (out / "index.html").read_text(encoding="utf-8"))
+            index = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('["枝長比較","pages/002.html?orf=orf%202"]', index)
+            self.assertIn('"page_size":20', index)
             self.assertIn('href="../index.html"', (out / "pages/002.html").read_text(encoding="utf-8"))
             data = json.loads((out / "branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual([entry["orf_id"] for entry in data["entries"]], list(labels))
