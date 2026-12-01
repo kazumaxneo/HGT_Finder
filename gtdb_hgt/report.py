@@ -54,7 +54,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         for f in fields:
             v = r.get(f)
             if f in mobile_fields:
-                v = v or "None detected"
+                v = v or "-"
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
             if f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
                 display = f"{r[scored_species_fields[f]]} / {display}"
