@@ -99,6 +99,28 @@ class ScoringTests(unittest.TestCase):
             rows, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt)
             self.assertEqual(rows[0]["top_hit_group"], "tied")
 
+    def test_sparse_distal_hits_can_support_an_orthologous_call(self):
+        close = tax_key(self.qt, "genus")
+        distal = tax_key(self.taxa["d1"], "genus")
+        other = tax_key(self.taxa["d3"], "genus")
+        for scores, expected in (([], "vertical_compatible"), ([344], "vertical_compatible"),
+                                 ([345], "vertical_compatible"), ([344, 349], "unresolved"),
+                                 ([475], "unresolved"), ([350], "unresolved")):
+            with self.subTest(distal_scores=scores):
+                hits = [dict(group="close", donor_key=close, bitscore=bits) for bits in (350, 340, 330)]
+                hits.extend(dict(group="distal", donor_key=key, bitscore=bits)
+                            for key, bits in zip((distal, other), scores))
+                rows, _ = score_genes([gene(1)], {"q1": dict(enumerate(hits))}, defaultdict(Counter),
+                                      {"q1": 500}, self.taxa, self.qt,
+                                      score_method="adaptive", distal_score_method="top-hit")
+                row = rows[0]
+                self.assertEqual(inheritance_call(row, .15, 3), expected)
+                if scores:
+                    self.assertFalse(row["eligible_for_window"])
+                if scores and expected == "vertical_compatible":
+                    self.assertEqual(row["donor_normalized_bitscore"], max(scores) / 500)
+                    self.assertIn("sparse_distal_support", row["flags"])
+
     def test_adaptive_medians_keep_weak_close_hits_out_of_baseline(self):
         self.assertEqual([adaptive_hit_count(n) for n in (0, 1, 2, 3, 10, 25, 77, 100)],
                          [0, 0, 2, 2, 5, 5, 9, 10])

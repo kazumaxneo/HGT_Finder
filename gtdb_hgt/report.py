@@ -117,7 +117,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>
+<p>Both Orthologous and HGT require quality checks and hits in at least {min_close} close reference species.</p>
+<p>The distal taxon support threshold applies to HGT. If no distal taxon reaches that threshold, the strongest
+distal hit can still be used for an Orthologous call when it scores at or below the close median and the best
+overall hit is close. These sparse-distal comparisons are excluded from HGT region scoring.</p>
 <p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}</details>'''
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}

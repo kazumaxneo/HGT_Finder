@@ -198,16 +198,22 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
             scaled = normalize_bitscore(raw, normalizer)
             return (scaled if scaled is not None else raw, raw, len(d[key]), key)
 
-        donor = max(supported or d, key=donor_order, default=None)
-        dh = d[donor] if donor else []
         top = best_bit_hit(hits)
         top_group = top["group"] if top else ""
         if top and any(hit["group"] != top_group and hit["bitscore"] == top["bitscore"] for hit in hits):
             top_group = "tied"
+        sparse_distal = bool(d and not supported)
+        strongest_distal = best_bit_hit([h for group_hits in d.values() for h in group_hits]) if sparse_distal else None
+        vertical_only = (strongest_distal is not None and cb is not None and len(c) >= min_close_genomes
+                         and top_group == "close" and strongest_distal["bitscore"] <= cb)
+        donor = strongest_distal["donor_key"] if vertical_only else max(supported or d, key=donor_order, default=None)
+        dh = d[donor] if donor else []
         top_quality = hit_quality(top)
         donor_quality = hit_quality(best_bit_hit(dh))
         distal_bitscore, donor_used = group_scores.get(donor, (None, 0))
-        if not donor_used:
+        if vertical_only:
+            distal_bitscore, donor_used = strongest_distal["bitscore"], 1
+        elif not donor_used:
             distal_bitscore = None
         close_normalized = normalize_bitscore(cb, normalizer)
         distal_normalized = normalize_bitscore(distal_bitscore, normalizer)
@@ -221,9 +227,9 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
             eligible = False
         if not dh:
             flags.append("no_distal_hit")
-        elif len(dh) < min_donor_species:
+        elif sparse_distal:
             flags.append("sparse_distal_support")
-            eligible = False
+            eligible = eligible and vertical_only
         if adaptive and c and not close_used:
             flags.append("sparse_close_support")
             eligible = False
@@ -241,7 +247,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         # explicit censoring convention, never evidence of biological absence.
         score = None
         comparable = not (adaptive and c and not close_used) and not (
-            (adaptive or distal_top_hit) and dh and not supported
+            (adaptive or distal_top_hit) and sparse_distal and not vertical_only
         )
         if normalizer and normalizer > 0 and hits and comparable and (cb is not None or missing_close == "zero"):
             # Both sides have the same divisor. Subtract the numerators first
@@ -276,7 +282,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "close_median_bitscore": cb, "donor_score_bitscore": distal_bitscore,
                        "close_normalized_bitscore": close_normalized, "donor_normalized_bitscore": distal_normalized,
                        "top_hit_normalized_bitscore": normalize_bitscore(top["bitscore"], normalizer) if top else None,
-                       "donor_median_bitscore": None if distal_top_hit else distal_bitscore,
+                       "donor_median_bitscore": None if distal_top_hit or vertical_only else distal_bitscore,
                        "donor_species": len(dh), "donor_taxon": ";".join(donor) if donor else "",
                        "donor_label": donor[-1] if donor else "", "raw_orf_score": raw_score, "orf_score": score,
                        "top_hit_subject": top.get("sseqid", "") if top else "",
@@ -286,7 +292,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "top_hit_evalue": top.get("evalue") if top else None,
                        "top_hit_quality": top_quality, "donor_top_hit_quality": donor_quality,
                        "min_hit_quality": min_hit_quality, "quality_status": quality_status,
-                       "eligible_for_orf_call": eligible, "eligible_for_window": eligible,
+                       "eligible_for_orf_call": eligible, "eligible_for_window": eligible and not sparse_distal,
                        "flags": ";".join(flags), "top_hit_group": top_group,
                        **{key: counts[q][key] for key in ("raw_hits", "eligible_protein_hits", "filtered_alignment", "unknown_taxonomy", "excluded_self")}})
     return scored, summaries

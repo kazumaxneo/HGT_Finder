@@ -219,6 +219,8 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 HTMLレポートと各図の操作画面は英語です。メインレポートの左端の **Prediction** 列に一次判定を表示し、判定と遺伝子名の検索を組み合わせて絞り込めます。品質・支持条件を満たし、近縁ヒットが `--min-close-species` 以上の遺伝子では、正のORFスコアが `--threshold` 以上なら **HGT**、ORFスコアが0以下で近縁側の最高ビットスコアが遠縁側を上回る場合は **Orthologous** とします。**Orthologous** は垂直遺伝と整合するヒット分布を表します。その他は **Unknown** です。判定はORF単位で、領域の移動平均や枝長図の強調点とは別の値です。`orf_scores.tsv` でも `inheritance_call` として確認できます。
 
+遠縁分類群の最小支持種数はHGT候補の条件です。すべての遠縁分類群がこの条件を下回っても、近縁側の支持種数と品質条件を満たし、全体の最上位ヒットが近縁側にあり、遠縁側の最高値が近縁中央値以下であれば **Orthologous** と判定します。この場合も近縁・遠縁の正規化値を表に示し、`sparse_distal_support` を記録します。この比較はHGT候補領域の移動平均から除きます。
+
 ### IS・トランスポゾン・ファージの注釈
 
 `run` または `analyze` に `--genomad-db` を指定すると、クエリゲノムに対してISEScan、MobileElementFinder、geNomadを実行します。GenBankを使わない場合は、元のゲノム配列を `--query-dna` で指定します。実行ファイルの場所は `--isescan`、`--mefinder`、`--genomad` で指定できます。geNomadのデータベースは `genomad download-database .` で取得できます。[ISEScan](https://github.com/xiezhq/ISEScan) · [MobileElementFinder](https://pypi.org/project/MobileElementFinder/) · [geNomad](https://portal.nersc.gov/genomad/quickstart.html)
