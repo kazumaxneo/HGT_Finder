@@ -52,6 +52,11 @@ def write_gene_tree(path, source, entry, back_href):
     view = {key: entry[key] for key in ("query", "focus", "points")}
     payload = json.dumps(dict(view, tree_layout=layout), ensure_ascii=False, allow_nan=False)
     payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
+    hgt_note = entry.get("hgt_note")
+    hgt_notes = ""
+    if hgt_note:
+        coverage = " · 50% RBH fallback" if entry.get("coverage_fallback") else ""
+        hgt_notes = f'<p id="hgt-notes">{html.escape(hgt_note + coverage)}</p>'
     script = Path(__file__).with_name("phylogeny_view.js").read_text(encoding="utf-8")
     page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>{orf} · Gene tree</title>
@@ -60,6 +65,7 @@ a{{color:#175976}}h1{{margin-bottom:0}}p{{margin:.5em 0 1em}}#tree-plot{{overflo
 <main><p><a href="{html.escape(back_href, quote=True)}">Back to comparison</a></p>
 <h1>{name}</h1><p>{orf} · Gene tree · {layout["tips"]} tips</p>
 <p id="prediction"><strong>Prediction</strong> · {html.escape(entry.get("prediction", "Unknown"))}</p>
+{hgt_notes}
 <p><a href="{quote(newick.name)}" download>Download Newick</a></p>
 <label>Color by <select id="rank"></select></label>
 <p id="branch-key"></p><div id="tree-plot"></div></main>

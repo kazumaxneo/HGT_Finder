@@ -117,7 +117,6 @@ SCORE_DEFINITIONS = {
 DISTAL_SCORE_METHODS = ("top-hit", "median")
 ORTHOLOGOUS_MARGIN = 0.02
 ORTHOLOGOUS_FALLBACK_MIN_IDENTITY = 80.0
-LIMITED_HGT_MIN_NORMALIZED = 0.70
 
 
 def score_definition(score_method, distal_score_method):
@@ -192,11 +191,16 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                 d[h["donor_key"]].append(h)
         group_scores = {}
         best_distal = None
+        top_distal_taxon_species = 0
         for group, group_hits in d.items():
             values = [h["bitscore"] for h in group_hits]
             all_median = median(values)
             highest = max(values)
-            best_distal = highest if best_distal is None else max(best_distal, highest)
+            if best_distal is None or highest > best_distal:
+                best_distal = highest
+                top_distal_taxon_species = len(values)
+            elif highest == best_distal:
+                top_distal_taxon_species = max(top_distal_taxon_species, len(values))
             if distal_top_hit:
                 n_used = int(len(values) >= min_donor_species)
                 group_scores[group] = (highest, n_used)
@@ -305,6 +309,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         scored.append({**gene, "self_bitscore": normalizer, "close_rank": close_rank,
                        "donor_rank": donor_rank, "close_reference_species": close_species_available,
                        "close_hit_species": len(c), "distal_hit_species": sum(len(h) for h in d.values()),
+                       "top_distal_taxon_species": top_distal_taxon_species,
                        "close_scored_species": close_used, "donor_scored_species": donor_used,
                        "close_median_bitscore": cb, "donor_score_bitscore": distal_bitscore,
                        "close_normalized_bitscore": close_normalized, "donor_normalized_bitscore": distal_normalized,
@@ -344,23 +349,15 @@ def inheritance_call(row, threshold, min_close_species):
     return "unresolved"
 
 
-def limited_hgt_support(row, threshold, min_close_species):
-    """Flag strong outside RBHs when the usual taxon support is sparse."""
-    flags = (row.get("flags") or "").split(";")
-    close_hits = row["close_hit_species"]
-    if close_hits >= min_close_species and not (
-            {"insufficient_close_reference_species", "sparse_distal_support"} & set(flags)):
-        return False
-    if row["top_hit_group"] != "distal" or row["distal_hit_species"] < 2 or "rbh_50pct_fallback" in flags:
-        return False
-    if min(row["top_hit_qcov"] or 0, row["top_hit_scov"] or 0) < .8:
-        return False
-    quality = row["top_hit_quality"]
-    strongest = row["top_hit_normalized_bitscore"]
-    if quality is None or quality < row["min_hit_quality"] or strongest is None or strongest < LIMITED_HGT_MIN_NORMALIZED:
-        return False
-    best_close = row["best_close_normalized_bitscore"]
-    return close_hits == 0 or (best_close is not None and strongest - best_close >= threshold)
+def apply_top_rbh_hgt(row):
+    """Call limited-support HGT from an outside top or co-top among retained RBHs."""
+    top_group = row["top_hit_group"]
+    if row["inheritance_call"] != "unresolved" or top_group not in ("distal", "tied"):
+        return
+    flags = [row["flags"], "hgt_cross_group_top_tie" if top_group == "tied" else "hgt_outside_top_rbh"]
+    if row["top_distal_taxon_species"] == 1:
+        flags.append("hgt_single_species_top_outside_taxon")
+    row.update(inheritance_call="hgt_candidate", hgt_support="limited", flags=";".join(filter(None, flags)))
 
 
 def smooth_and_regions(scored, window=5, min_valid=3, threshold=0.15,

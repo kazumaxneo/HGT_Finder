@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gtdb_hgt.cli import main, parser, validate
-from gtdb_hgt.core import (adaptive_hit_count, collect_hits, inheritance_call, limited_hgt_support,
+from gtdb_hgt.core import (adaptive_hit_count, apply_top_rbh_hgt, collect_hits, inheritance_call,
                            orthologous_support, score_genes, smooth_and_regions)
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
@@ -89,8 +89,10 @@ class ScoringTests(unittest.TestCase):
             with (root / "out/orf_scores.tsv").open() as handle:
                 row = next(csv.DictReader(handle, delimiter="\t"))
             self.assertEqual((row["close_hit_species"], row["distal_hit_species"]), ("3", "1"))
-            self.assertEqual(row["inheritance_call"], "unresolved")
+            self.assertEqual((row["inheritance_call"], row["hgt_support"]), ("hgt_candidate", "limited"))
             self.assertIn("sparse_distal_support", row["flags"])
+            self.assertIn("hgt_single_species_top_outside_taxon", row["flags"])
+            self.assertEqual(row["top_distal_taxon_species"], "1")
             with patch("gtdb_hgt.rbh.reverse_best_hits", return_value={r: "q1" for r in (*refs[:4], refs[-1])}):
                 main([*args, "--out", str(root / "limited")])
             with (root / "limited/orf_scores.tsv").open() as handle:
@@ -100,18 +102,22 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(row["orf_score"], "")
             self.assertEqual(row["eligible_for_window"], "False")
 
-    def test_limited_hgt_requires_a_strong_outside_match_and_strict_coverage(self):
-        row = dict(close_hit_species=0, distal_hit_species=5, flags="sparse_distal_support",
-                   top_hit_group="distal", top_hit_qcov=.915, top_hit_scov=.994, min_hit_quality=.5,
-                   top_hit_quality=.719, top_hit_normalized_bitscore=.722, best_close_normalized_bitscore=None)
-        self.assertTrue(limited_hgt_support(row, .15, 3))
-        self.assertTrue(limited_hgt_support(dict(row, close_hit_species=1, best_close_normalized_bitscore=.50), .15, 3))
-        for changes in (dict(distal_hit_species=1), dict(flags="rbh_50pct_fallback"), dict(top_hit_qcov=.75),
-                        dict(top_hit_group="tied"), dict(top_hit_quality=.49), dict(top_hit_normalized_bitscore=.699),
-                        dict(close_hit_species=1, best_close_normalized_bitscore=.60),
-                        dict(close_hit_species=3, best_close_normalized_bitscore=.50, flags="")):
-            with self.subTest(changes=changes):
-                self.assertFalse(limited_hgt_support({**row, **changes}, .15, 3))
+    def test_limited_hgt_accepts_a_single_outside_top_or_tie(self):
+        for group, label, note in (("distal", "hgt_candidate", "hgt_outside_top_rbh"),
+                                   ("tied", "hgt_candidate", "hgt_cross_group_top_tie"),
+                                   ("close", "unresolved", None), ("", "unresolved", None)):
+            with self.subTest(group=group):
+                row = dict(inheritance_call="unresolved", hgt_support="", top_hit_group=group,
+                           top_distal_taxon_species=1, flags="rbh_50pct_fallback", orf_score=None)
+                apply_top_rbh_hgt(row)
+                self.assertEqual(row["inheritance_call"], label)
+                self.assertIsNone(row["orf_score"])
+                if note:
+                    self.assertEqual(row["hgt_support"], "limited")
+                    self.assertEqual(row["flags"].split(";"),
+                                     ["rbh_50pct_fallback", note, "hgt_single_species_top_outside_taxon"])
+                else:
+                    self.assertEqual(row["flags"], "rbh_50pct_fallback")
 
     def test_cross_group_bit_score_tie_is_explicit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -121,6 +127,11 @@ class ScoringTests(unittest.TestCase):
             best["q1"][tax_key(self.taxa["c1"], "species")]["bitscore"] = 490
             rows, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt)
             self.assertEqual(rows[0]["top_hit_group"], "tied")
+            self.assertEqual(rows[0]["top_distal_taxon_species"], 1)
+            row = dict(rows[0], inheritance_call=inheritance_call(rows[0], .5, 3))
+            apply_top_rbh_hgt(row)
+            self.assertEqual(row["hgt_support"], "limited")
+            self.assertIn("hgt_cross_group_top_tie", row["flags"].split(";"))
 
     def test_fallback_only_retries_orfs_with_no_primary_rbh(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -130,14 +141,15 @@ class ScoringTests(unittest.TestCase):
                 ("q1", "c1::p1", 90, 360), ("q1", "c2::p1", 75, 370),
                 ("q2", "c1::p2", 90, 330), ("q2", "c2::p2", 65, 340),
                 ("q2", "c3::p2", 65, 335), ("q2", "d1::p2", 65, 280),
+                ("q3", "c1::p3", 65, 200), ("q3", "d1::p3", 65, 285),
             ]
             hits.write_text("".join(f"{q}\t{s}\t100\t{end}\t0\t0\t1\t{end}\t1\t{end}\t1e-6\t{bits}\t100\t100\n"
                                     for q, s, end, bits in input_hits))
             (root / "tax.tsv").write_text("".join(f"{key}\t{';'.join(tax.values())}\n" for key, tax in self.taxa.items()))
-            (root / "genes.tsv").write_text("orf_id\tcontig\tstart\tend\nq1\tc\t1\t90\nq2\tc\t120\t210\n")
+            (root / "genes.tsv").write_text("orf_id\tcontig\tstart\tend\nq1\tc\t1\t90\nq2\tc\t120\t210\nq3\tc\t240\t330\n")
             (root / "self.tsv").write_text("".join(f"{q}\t{q}\t100\t100\t0\t0\t1\t100\t1\t100\t0\t500\t100\t100\n"
-                                                 for q in ("q1", "q2")))
-            (root / "query.faa").write_text(">q1\nMK\n>q2\nMK\n")
+                                                 for q in ("q1", "q2", "q3")))
+            (root / "query.faa").write_text(">q1\nMK\n>q2\nMK\n>q3\nMK\n")
             (root / "proteins.faa").write_text("".join(f">{s}\nMK\n" for _, s, _, _ in input_hits))
             args = ["analyze", "--hits", str(hits), "--genes", str(root / "genes.tsv"),
                     "--self-hits", str(root / "self.tsv"), "--taxonomy", str(root / "tax.tsv"),
@@ -150,8 +162,8 @@ class ScoringTests(unittest.TestCase):
                     self.assertEqual(set(proteins), {"c1::p1", "c1::p2"})
                     return {"c1::p1": "q1"}
                 self.assertEqual(coverage, .5)
-                self.assertTrue(all(p.endswith("::p2") for p in proteins))
-                return {p: "q2" for p in proteins}
+                self.assertTrue(all(p.endswith(("::p2", "::p3")) for p in proteins))
+                return {p: "q" + p[-1] for p in proteins}
 
             with patch("gtdb_hgt.rbh.reverse_best_hits", side_effect=reverse) as calls:
                 main([*args, "--out", str(root / "out")])
@@ -159,7 +171,7 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(calls.call_count, 3)
             for directory, called in (("out", True), ("strict", False)):
                 with (root / directory / "orf_scores.tsv").open() as handle:
-                    q1, q2 = list(csv.DictReader(handle, delimiter="\t"))
+                    q1, q2, q3 = list(csv.DictReader(handle, delimiter="\t"))
                 self.assertNotIn("rbh_50pct_fallback", q1["flags"])
                 self.assertEqual(q1["close_hit_species"], "1")
                 self.assertEqual("rbh_50pct_fallback" in q2["flags"], called)
@@ -168,6 +180,10 @@ class ScoringTests(unittest.TestCase):
                 self.assertEqual(q2["orthologous_support"], "best_close_hit" if called else "")
                 self.assertEqual(q2["orf_score"], "")
                 self.assertEqual(q2["eligible_for_window"], "False")
+                self.assertEqual(q3["inheritance_call"], "hgt_candidate" if called else "unresolved")
+                self.assertEqual(q3["hgt_support"], "limited" if called else "")
+                self.assertEqual("hgt_single_species_top_outside_taxon" in q3["flags"], called)
+                self.assertEqual(q3["orf_score"], "")
 
     def test_partial_orthology_compares_only_the_best_close_hit(self):
         first = dict(bitscore=424, qcov=.506, scov=.5, pident=94.)

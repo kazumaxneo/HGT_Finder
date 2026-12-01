@@ -185,6 +185,9 @@
     const item = entry();
     const coverage = item.coverage_fallback ? ' · 50% RBH fallback' : '';
     el('prediction').textContent = `Prediction · ${item.prediction || 'Unknown'}${coverage}`;
+    const hgtNotes = el('hgt-notes');
+    hgtNotes.textContent = item.hgt_note || '';
+    hgtNotes.hidden = !item.hgt_note;
     const annotation = el('mobile-annotation');
     annotation.hidden = !(item.is_transposon || item.phage);
     annotation.textContent = `IS / transposon · ${item.is_transposon || 'None detected'} | Phage evidence · ${item.phage || 'None detected'}`;

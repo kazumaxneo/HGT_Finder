@@ -16,7 +16,7 @@ from Bio import Phylo
 from .core import normalize_bitscore
 from .gene_tree_view import gene_tree_layout, write_gene_tree
 from .io import RANKS, canonical_accession, digest, lineage
-from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table, prediction_label
+from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, hgt_rbh_note, paginated_table, prediction_label
 
 ORFS_PER_PAGE = 100
 
@@ -153,6 +153,7 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
             focus = min((p for p in points if p["tip"] != query), key=lambda p: (-p["pident"], p["tip"]))["tip"]
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
                  prediction=prediction_label(label.get("inheritance_call"), label.get("hgt_support"), label.get("flags")),
+                 hgt_note=hgt_rbh_note(label.get("flags")),
                  coverage_fallback="rbh_50pct_fallback" in (label.get("flags") or "").split(";"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, query_only=query_only, focus=focus, focus_source=focus_source, points=points,

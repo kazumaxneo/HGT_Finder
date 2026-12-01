@@ -14,6 +14,16 @@ INHERITANCE_LABELS = {
     "unresolved": "Unknown",
 }
 
+HGT_RBH_NOTES = {
+    "hgt_outside_top_rbh": "Best RBH is outside the close group",
+    "hgt_cross_group_top_tie": "Close and outside RBHs tie for the highest bit score",
+    "hgt_single_species_top_outside_taxon": "Top outside taxon supported by one species",
+}
+
+
+def hgt_rbh_note(flags):
+    return " · ".join(HGT_RBH_NOTES[flag] for flag in (flags or "").split(";") if flag in HGT_RBH_NOTES)
+
 
 def prediction_label(call, hgt_support="", flags=""):
     if call == "hgt_candidate" and hgt_support == "limited":

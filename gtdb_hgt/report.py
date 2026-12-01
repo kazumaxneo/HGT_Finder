@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .core import ORTHOLOGOUS_MARGIN, inheritance_call
-from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table, prediction_label
+from .report_table import HGT_RBH_NOTES, INHERITANCE_LABELS, TABLE_STYLE, paginated_table, prediction_label
 
 
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
@@ -71,6 +71,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             if f == "flags":
                 v = ((v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
                      .replace("orthology_low_coverage", "Orthology supported by partial alignments"))
+                v = "; ".join(HGT_RBH_NOTES.get(flag, flag) for flag in v.split(";"))
                 if r.get("orthologous_support") == "single_close_hit":
                     v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
                 if r.get("orthologous_support") == "best_close_hit":
@@ -158,7 +159,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         median_criteria += "<p>Distal used / valid gives k / N for the selected candidate taxon.</p>"
     limited_criteria = ""
     minimum_normalized = parameters.get("limited_hgt_min_normalized")
-    if minimum_normalized is not None:
+    if parameters.get("hgt_top_rbh"):
+        limited_criteria = (
+            "<p><strong>HGT (limited support)</strong> marks an otherwise unresolved ORF when an outside hit "
+            "has the highest bit score among retained reciprocal best hits, including a tie with a close hit. "
+            "A single outside species can qualify. The rule also applies to hits retained by the 50% coverage fallback. "
+            "The Flags column identifies cross-group ties, single-species support in the top outside taxon, "
+            "and low-coverage searches. This label appears under the HGT filter and is a candidate for review.</p>"
+        )
+    elif minimum_normalized is not None:
         limited_criteria = (
             "<p><strong>HGT (limited support)</strong> marks lower-confidence candidates when close or distal "
             "taxon support is sparse. At least two outside species must have reciprocal best hits with at least "
