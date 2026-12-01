@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gtdb_hgt.cli import main, parser, validate
-from gtdb_hgt.core import adaptive_hit_count, collect_hits, inheritance_call, orthologous_support, score_genes, smooth_and_regions
+from gtdb_hgt.core import (adaptive_hit_count, collect_hits, inheritance_call, limited_hgt_support,
+                           orthologous_support, score_genes, smooth_and_regions)
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
 
@@ -77,11 +78,12 @@ class ScoringTests(unittest.TestCase):
             (root / "query.faa").write_text(">q1\nMK\n")
             refs = ("c1::p", "c2::p", "c3::p", "d1::p", "d2::p", "d3::p")
             (root / "proteins.faa").write_text("".join(f">{r}\nMK\n" for r in refs))
+            args = ["analyze", "--hits", str(hits), "--genes", str(root / "genes.tsv"),
+                    "--taxonomy", str(root / "tax.tsv"), "--query-genome", "self",
+                    "--self-hits", str(root / "self.tsv"), "--query-faa", str(root / "query.faa"),
+                    "--reference-faa", str(root / "proteins.faa")]
             with patch("gtdb_hgt.rbh.reverse_best_hits", return_value={r: "q1" for r in refs[:4]}) as reverse:
-                main(["analyze", "--hits", str(hits), "--genes", str(root / "genes.tsv"),
-                      "--taxonomy", str(root / "tax.tsv"), "--query-genome", "self",
-                      "--self-hits", str(root / "self.tsv"), "--query-faa", str(root / "query.faa"),
-                      "--reference-faa", str(root / "proteins.faa"), "--out", str(root / "out")])
+                main([*args, "--out", str(root / "out")])
             self.assertEqual(set(reverse.call_args.args[0]), set(refs))
             self.assertEqual(reverse.call_args.args[-2], .8)
             with (root / "out/orf_scores.tsv").open() as handle:
@@ -89,6 +91,27 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual((row["close_hit_species"], row["distal_hit_species"]), ("3", "1"))
             self.assertEqual(row["inheritance_call"], "unresolved")
             self.assertIn("sparse_distal_support", row["flags"])
+            with patch("gtdb_hgt.rbh.reverse_best_hits", return_value={r: "q1" for r in (*refs[:4], refs[-1])}):
+                main([*args, "--out", str(root / "limited")])
+            with (root / "limited/orf_scores.tsv").open() as handle:
+                row = next(csv.DictReader(handle, delimiter="\t"))
+            self.assertEqual((row["close_hit_species"], row["distal_hit_species"]), ("3", "2"))
+            self.assertEqual((row["inheritance_call"], row["hgt_support"]), ("hgt_candidate", "limited"))
+            self.assertEqual(row["orf_score"], "")
+            self.assertEqual(row["eligible_for_window"], "False")
+
+    def test_limited_hgt_requires_a_strong_outside_match_and_strict_coverage(self):
+        row = dict(close_hit_species=0, distal_hit_species=5, flags="sparse_distal_support",
+                   top_hit_group="distal", top_hit_qcov=.915, top_hit_scov=.994, min_hit_quality=.5,
+                   top_hit_quality=.719, top_hit_normalized_bitscore=.722, best_close_normalized_bitscore=None)
+        self.assertTrue(limited_hgt_support(row, .15, 3))
+        self.assertTrue(limited_hgt_support(dict(row, close_hit_species=1, best_close_normalized_bitscore=.50), .15, 3))
+        for changes in (dict(distal_hit_species=1), dict(flags="rbh_50pct_fallback"), dict(top_hit_qcov=.75),
+                        dict(top_hit_group="tied"), dict(top_hit_quality=.49), dict(top_hit_normalized_bitscore=.699),
+                        dict(close_hit_species=1, best_close_normalized_bitscore=.60),
+                        dict(close_hit_species=3, best_close_normalized_bitscore=.50, flags="")):
+            with self.subTest(changes=changes):
+                self.assertFalse(limited_hgt_support({**row, **changes}, .15, 3))
 
     def test_cross_group_bit_score_tie_is_explicit(self):
         with tempfile.TemporaryDirectory() as d:

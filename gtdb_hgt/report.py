@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .core import ORTHOLOGOUS_MARGIN, inheritance_call
-from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table
+from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table, prediction_label
 
 
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
@@ -61,6 +61,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     fields[hit_position:hit_position] = ("close_hit_species", "distal_hit_species")
     headings[hit_position + 1:hit_position + 1] = hit_columns
     predictions = {}
+    limited_count = 0
     for r in scores:
         values = []
         for f in fields:
@@ -71,6 +72,9 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 v = (v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
                 if r.get("orthologous_support") == "single_close_hit":
                     v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
+                if r.get("hgt_support") == "limited" and r.get("top_hit_normalized_bitscore") is not None:
+                    best = float(r["top_hit_normalized_bitscore"])
+                    v = "; ".join(filter(None, (v, f"Best outside RBH / query self {best:.3f}")))
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
             if f in scored_species_fields:
                 valid = r.get(scored_species_fields[f])
@@ -91,7 +95,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 links.append(["Branch lengths", href + "?orf=" + encoded_orf])
         call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
         grade = call if call in INHERITANCE_LABELS else "unresolved"
-        predictions[orf] = INHERITANCE_LABELS[grade]
+        predictions[orf] = prediction_label(grade, r.get("hgt_support"))
+        limited_count += grade == "hgt_candidate" and r.get("hgt_support") == "limited"
         if orf in tree_pages and orf in plotted_orfs:
             links.append(["Gene tree", href + "?orf=" + encoded_orf + "#inline-tree"])
         if normalized:
@@ -100,7 +105,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
         zoom_columns = [1, 2] if r.get("gene") else [1]
-        rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
+        rows.append(dict(id=orf, cells=[predictions[orf], *values], classification=grade,
                          links={1: links} if links else {}, zoom_columns=zoom_columns, sort_values=sort_values))
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
     hit_criteria = ""
@@ -139,20 +144,31 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         )
     elif adaptive:
         median_criteria += "<p>Distal used / valid gives k / N for the selected candidate taxon.</p>"
+    limited_criteria = ""
+    minimum_normalized = parameters.get("limited_hgt_min_normalized")
+    if minimum_normalized is not None:
+        limited_criteria = (
+            "<p><strong>HGT (limited support)</strong> marks lower-confidence candidates when close or distal "
+            "taxon support is sparse. At least two outside species must have reciprocal best hits with at least "
+            "80% coverage of both proteins in both directions. These species may belong to different taxa. "
+            f"The strongest overall hit must be outside, pass the hit quality filter and score at least {minimum_normalized:.2f} "
+            f"after normalization. If close hits are available, it must exceed their highest normalized score by at least {threshold:g}. "
+            "These calls appear under the HGT filter. ORF and region scores follow the standard criteria.</p>"
+        )
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. An ORF can qualify through
 its score or through support from strong close hits.</li>
-<li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
+<li><strong>HGT</strong> marks a candidate for phylogenetic review. The standard call uses a positive ORF score of at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>HGT requires quality checks and hits in at least {min_close} close reference species. For additional Orthologous
+<p>The standard HGT call requires quality checks and hits in at least {min_close} close reference species. For additional Orthologous
 calls, the best hit must be close. The one available close hit or the two best close hits must pass the quality filter
 and each must exceed the strongest outside hit by more than {ORTHOLOGOUS_MARGIN:g} after normalization, when an
 outside hit is present. The Flags column notes single-hit support.</p>
 <p>{hit_columns[0]} and {hit_columns[1]} count distinct species across all retained hits.</p>
-<p>The distal taxon support threshold applies to HGT. If no distal taxon reaches that threshold, the strongest
+<p>The distal taxon support threshold applies to the standard HGT call. If no distal taxon reaches that threshold, the strongest
 distal hit can still be used for an Orthologous call when it scores at or below the close median and the best
 overall hit is close. These sparse-distal comparisons are excluded from HGT region scoring.</p>
-<p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}</details>'''
+<p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}{limited_criteria}</details>'''
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]
@@ -194,6 +210,8 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
         summary = (f'<p><strong>HGT candidates</strong> · {comparison["previous_hgt"]:,} → {comparison["updated_hgt"]:,}'
                    f' · {comparison["retained_hgt"]:,} retained · {comparison["removed_hgt"]:,} dropped'
                    f' · {comparison["new_hgt"]:,} newly selected</p>')
+    if limited_count:
+        summary += f'<p><strong>HGT (limited support)</strong> · {limited_count:,} included in HGT</p>'
     mobile_note = ""
     if mobile:
         minimum = mobile["minimum_cds_overlap"]

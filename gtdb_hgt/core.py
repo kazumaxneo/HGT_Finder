@@ -116,6 +116,7 @@ SCORE_DEFINITIONS = {
 }
 DISTAL_SCORE_METHODS = ("top-hit", "median")
 ORTHOLOGOUS_MARGIN = 0.02
+LIMITED_HGT_MIN_NORMALIZED = 0.70
 
 
 def score_definition(score_method, distal_score_method):
@@ -202,14 +203,16 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                               "min_bitscore": min(values), "max_bitscore": highest})
         close_used = adaptive_hit_count(len(c)) if adaptive else len(c)
         cb = None
+        best_close = None
         if c:
             values = [h["bitscore"] for h in c]
             all_median = median(values)
+            best_close = max(values)
             if close_used:
                 cb = median(nlargest(close_used, values)) if adaptive else all_median
             summaries.append({"orf_id": q, "group": "close", "taxon": ";".join(close_key),
                               "species_count": len(values), "median_bitscore": all_median,
-                              "min_bitscore": min(values), "max_bitscore": max(values)})
+                              "min_bitscore": min(values), "max_bitscore": best_close})
         # Keep the best unsupported bin visible for auditing sparse references.
         supported = [key for key in d if len(d[key]) >= min_donor_species]
         def donor_order(key):
@@ -300,6 +303,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "close_scored_species": close_used, "donor_scored_species": donor_used,
                        "close_median_bitscore": cb, "donor_score_bitscore": distal_bitscore,
                        "close_normalized_bitscore": close_normalized, "donor_normalized_bitscore": distal_normalized,
+                       "best_close_normalized_bitscore": normalize_bitscore(best_close, normalizer),
                        "top_hit_normalized_bitscore": normalize_bitscore(top["bitscore"], normalizer) if top else None,
                        "donor_median_bitscore": None if distal_top_hit or vertical_only else distal_bitscore,
                        "donor_species": len(dh), "donor_taxon": ";".join(donor) if donor else "",
@@ -330,7 +334,28 @@ def inheritance_call(row, threshold, min_close_species):
             return "vertical_compatible"
     if row.get("orthologous_support") in ("single_close_hit", "two_close_hits"):
         return "vertical_compatible"
+    if row.get("hgt_support") == "limited":
+        return "hgt_candidate"
     return "unresolved"
+
+
+def limited_hgt_support(row, threshold, min_close_species):
+    """Flag strong outside RBHs when the usual taxon support is sparse."""
+    flags = (row.get("flags") or "").split(";")
+    close_hits = row["close_hit_species"]
+    if close_hits >= min_close_species and not (
+            {"insufficient_close_reference_species", "sparse_distal_support"} & set(flags)):
+        return False
+    if row["top_hit_group"] != "distal" or row["distal_hit_species"] < 2 or "rbh_50pct_fallback" in flags:
+        return False
+    if min(row["top_hit_qcov"] or 0, row["top_hit_scov"] or 0) < .8:
+        return False
+    quality = row["top_hit_quality"]
+    strongest = row["top_hit_normalized_bitscore"]
+    if quality is None or quality < row["min_hit_quality"] or strongest is None or strongest < LIMITED_HGT_MIN_NORMALIZED:
+        return False
+    best_close = row["best_close_normalized_bitscore"]
+    return close_hits == 0 or (best_close is not None and strongest - best_close >= threshold)
 
 
 def smooth_and_regions(scored, window=5, min_valid=3, threshold=0.15,

@@ -14,6 +14,13 @@ INHERITANCE_LABELS = {
     "unresolved": "Unknown",
 }
 
+
+def prediction_label(call, hgt_support=""):
+    if call == "hgt_candidate" and hgt_support == "limited":
+        return "HGT (limited support)"
+    return INHERITANCE_LABELS.get(call, "Unknown")
+
+
 TABLE_STYLE = """.report-table{margin:1.2rem 0 2rem}.table-tools,.pagination{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}
 .table-tools{justify-content:space-between;margin:.65rem 0}.table-tools input,.table-tools select{font:inherit;padding:.3rem .45rem}
 .table-filters{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem}

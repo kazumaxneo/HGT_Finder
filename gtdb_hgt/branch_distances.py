@@ -16,7 +16,7 @@ from Bio import Phylo
 from .core import normalize_bitscore
 from .gene_tree_view import gene_tree_layout, write_gene_tree
 from .io import RANKS, canonical_accession, digest, lineage
-from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
+from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table, prediction_label
 
 ORFS_PER_PAGE = 100
 
@@ -152,7 +152,7 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
             focus_source = "nearest_blastp_distance"
             focus = min((p for p in points if p["tip"] != query), key=lambda p: (-p["pident"], p["tip"]))["tip"]
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
-                 prediction=INHERITANCE_LABELS.get(label.get("inheritance_call"), "Unknown"),
+                 prediction=prediction_label(label.get("inheritance_call"), label.get("hgt_support")),
                  coverage_fallback="rbh_50pct_fallback" in (label.get("flags") or "").split(";"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, query_only=query_only, focus=focus, focus_source=focus_source, points=points,
@@ -281,7 +281,8 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
         links = [["BLASTP p-distance", link + "&metric=blastp"]] if orf in blastp_only_orfs else [["Branch lengths", link]]
         if orf in (tree_pages or {}):
             links.append(["Gene tree", link + "#inline-tree"])
-        rows.append(dict(id=orf, classification=grade, cells=[INHERITANCE_LABELS[grade], orf, gene or "—", product, ""],
+        prediction = prediction_label(grade, label.get("hgt_support"))
+        rows.append(dict(id=orf, classification=grade, cells=[prediction, orf, gene or "—", product, ""],
                          links={4: links}))
     summary = f"{len(orfs):,} genes with distance plots"
     if input_orfs is not None:
