@@ -15,9 +15,9 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
-from .core import (DISTAL_SCORE_METHODS, LIMITED_HGT_MIN_NORMALIZED, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS,
-                   collect_hits, inheritance_call, limited_hgt_support, score_definition, score_genes,
-                   self_scores, smooth_and_regions)
+from .core import (DISTAL_SCORE_METHODS, LIMITED_HGT_MIN_NORMALIZED, ORTHOLOGOUS_FALLBACK_MIN_IDENTITY,
+                   ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS, collect_hits, inheritance_call, limited_hgt_support,
+                   orthologous_support, score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (DEFAULT_EVALUE, RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tax_key, tsv_write)
@@ -366,6 +366,7 @@ def analyze(a, folder: Path):
     disk = SpeciesHitStore(folder / "species_hits.sqlite", taxa, a.close_rank, a.donor_rank, query_tax)
     rbh_stats = None
     fallback_orfs = set()
+    assess_limited_hgt = a.hit_mode == "rbh" and min(a.min_query_cover, a.min_subject_cover) >= .8
     try:
         best, counts, audit = collect_hits(a.hits, taxa, query_tax, a.close_rank, a.donor_rank,
                                          a.self_exclude_rank, a.query_genome, subject_map, a.evalue,
@@ -381,6 +382,26 @@ def analyze(a, folder: Path):
                                        a.close_rank, a.donor_rank, a.self_exclude_rank, a.query_genome,
                                        a.min_close_species, a.min_donor_species, missing_policy, a.min_hit_quality,
                                        score_method=a.score_method, distal_score_method=a.distal_score)
+        for row in scored:
+            row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
+            row["hgt_support"] = ""
+            if row["orf_id"] in fallback_orfs:
+                flags = [flag for flag in row["flags"].split(";") if flag] + ["rbh_50pct_fallback"]
+                if row["inheritance_call"] == "unresolved" and row["top_hit_group"] == "close":
+                    hits = best.get(row["orf_id"], {}).values()
+                    close = [hit for hit in hits if hit["group"] == "close"]
+                    best_distal = max((hit["bitscore"] for hit in hits if hit["group"] == "distal"), default=None)
+                    support = orthologous_support(close, best_distal, row["top_hit_group"], row["self_bitscore"],
+                                                  a.min_hit_quality, low_coverage=True)
+                    if support:
+                        row["orthologous_support"] = support
+                        row["inheritance_call"] = "vertical_compatible"
+                        flags.append("orthology_low_coverage")
+                row["flags"] = ";".join(flags)
+            elif assess_limited_hgt and row["inheritance_call"] == "unresolved" and limited_hgt_support(
+                    row, a.threshold, a.min_close_species):
+                row["hgt_support"] = "limited"
+                row["inheritance_call"] = "hgt_candidate"
         assignments = assign_orfs_by_rank(genes, best, query_tax, DISPLAY_RANKS,
                                          a.sankey_min_species, a.sankey_margin, a.sankey_method) if a.sankey else None
     finally:
@@ -390,16 +411,6 @@ def analyze(a, folder: Path):
         raise ValueError("No taxonomy-mapped eligible hits for any ORF. Check ID mapping, taxonomy, self exclusions and coverage filters.")
     scored, regions = smooth_and_regions(scored, a.window, a.min_valid, a.threshold,
                                          a.max_gap_bp, a.min_region_orfs, origin_spanning_orfs=origin_spanning_orfs)
-    assess_limited_hgt = a.hit_mode == "rbh" and min(a.min_query_cover, a.min_subject_cover) >= .8
-    for row in scored:
-        if row["orf_id"] in fallback_orfs:
-            row["flags"] = ";".join(filter(None, (row["flags"], "rbh_50pct_fallback")))
-        row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
-        row["hgt_support"] = ""
-        if assess_limited_hgt and row["inheritance_call"] == "unresolved" and limited_hgt_support(
-                row, a.threshold, a.min_close_species):
-            row["hgt_support"] = "limited"
-            row["inheritance_call"] = "hgt_candidate"
     tsv_write(folder / "orf_scores.tsv", scored)
     region_fields = ["region_id", "contig", "start", "end", "n_orfs", "n_scored_orfs", "mean_window_score", "mean_raw_score", "donor_taxon", "donor_agreement", "orf_ids", "boundary_note"]
     tsv_write(folder / "regions.tsv", regions, region_fields)
@@ -413,6 +424,8 @@ def analyze(a, folder: Path):
     parameters["orthologous_margin"] = ORTHOLOGOUS_MARGIN
     if a.hit_mode == "rbh":
         parameters["rbh_coverage_fallback"] = a.rbh_coverage_fallback
+        if a.rbh_coverage_fallback:
+            parameters["orthologous_fallback_min_identity"] = ORTHOLOGOUS_FALLBACK_MIN_IDENTITY
     if assess_limited_hgt:
         parameters["limited_hgt_min_normalized"] = LIMITED_HGT_MIN_NORMALIZED
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),

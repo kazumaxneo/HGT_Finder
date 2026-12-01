@@ -15,9 +15,11 @@ INHERITANCE_LABELS = {
 }
 
 
-def prediction_label(call, hgt_support=""):
+def prediction_label(call, hgt_support="", flags=""):
     if call == "hgt_candidate" and hgt_support == "limited":
         return "HGT (limited support)"
+    if call == "vertical_compatible" and "orthology_low_coverage" in (flags or "").split(";"):
+        return "Orthologous (low coverage)"
     return INHERITANCE_LABELS.get(call, "Unknown")
 
 

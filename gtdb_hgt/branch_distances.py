@@ -152,7 +152,7 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
             focus_source = "nearest_blastp_distance"
             focus = min((p for p in points if p["tip"] != query), key=lambda p: (-p["pident"], p["tip"]))["tip"]
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
-                 prediction=prediction_label(label.get("inheritance_call"), label.get("hgt_support")),
+                 prediction=prediction_label(label.get("inheritance_call"), label.get("hgt_support"), label.get("flags")),
                  coverage_fallback="rbh_50pct_fallback" in (label.get("flags") or "").split(";"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, query_only=query_only, focus=focus, focus_source=focus_source, points=points,
@@ -281,7 +281,7 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
         links = [["BLASTP p-distance", link + "&metric=blastp"]] if orf in blastp_only_orfs else [["Branch lengths", link]]
         if orf in (tree_pages or {}):
             links.append(["Gene tree", link + "#inline-tree"])
-        prediction = prediction_label(grade, label.get("hgt_support"))
+        prediction = prediction_label(grade, label.get("hgt_support"), label.get("flags"))
         rows.append(dict(id=orf, classification=grade, cells=[prediction, orf, gene or "—", product, ""],
                          links={4: links}))
     summary = f"{len(orfs):,} genes with distance plots"

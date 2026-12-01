@@ -128,8 +128,8 @@ class ScoringTests(unittest.TestCase):
             hits = root / "hits.tsv"
             input_hits = [
                 ("q1", "c1::p1", 90, 360), ("q1", "c2::p1", 75, 370),
-                ("q2", "c1::p2", 90, 330), ("q2", "c2::p2", 75, 340),
-                ("q2", "c3::p2", 75, 335), ("q2", "d1::p2", 75, 280),
+                ("q2", "c1::p2", 90, 330), ("q2", "c2::p2", 65, 340),
+                ("q2", "c3::p2", 65, 335), ("q2", "d1::p2", 65, 280),
             ]
             hits.write_text("".join(f"{q}\t{s}\t100\t{end}\t0\t0\t1\t{end}\t1\t{end}\t1e-6\t{bits}\t100\t100\n"
                                     for q, s, end, bits in input_hits))
@@ -164,6 +164,24 @@ class ScoringTests(unittest.TestCase):
                 self.assertEqual(q1["close_hit_species"], "1")
                 self.assertEqual("rbh_50pct_fallback" in q2["flags"], called)
                 self.assertEqual(q2["inheritance_call"], "vertical_compatible" if called else "unresolved")
+                self.assertEqual("orthology_low_coverage" in q2["flags"], called)
+                self.assertEqual(q2["orf_score"], "")
+                self.assertEqual(q2["eligible_for_window"], "False")
+
+    def test_partial_orthology_checks_each_close_hit_against_all_outside_hits(self):
+        first = dict(bitscore=424, qcov=.506, scov=.5, pident=94.)
+        second = dict(bitscore=407, qcov=.504, scov=.505, pident=90.8)
+        self.assertEqual(orthologous_support([first, second], 354, "close", 456, .5), "")
+        self.assertEqual(orthologous_support([first, second], 354, "close", 456, .5, low_coverage=True),
+                         "two_close_hits")
+        self.assertEqual(orthologous_support([first], 354, "close", 456, .5, low_coverage=True),
+                         "single_close_hit")
+        for weakest, best_outside, top in ((dict(second, pident=79.), 354, "close"),
+                                           (dict(second, scov=.49), 354, "close"),
+                                           (second, 399, "close"), (second, 424, "tied")):
+            with self.subTest(weakest=weakest, best_outside=best_outside, top=top):
+                self.assertEqual(orthologous_support([first, weakest], best_outside, top, 456, .5,
+                                                     low_coverage=True), "")
 
     def test_sparse_distal_hits_can_support_an_orthologous_call(self):
         close = tax_key(self.qt, "genus")

@@ -69,7 +69,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             if f in mobile_fields:
                 v = v or "-"
             if f == "flags":
-                v = (v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
+                v = ((v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
+                     .replace("orthology_low_coverage", "Orthology supported by partial alignments"))
                 if r.get("orthologous_support") == "single_close_hit":
                     v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
                 if r.get("hgt_support") == "limited" and r.get("top_hit_normalized_bitscore") is not None:
@@ -95,7 +96,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 links.append(["Branch lengths", href + "?orf=" + encoded_orf])
         call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
         grade = call if call in INHERITANCE_LABELS else "unresolved"
-        predictions[orf] = prediction_label(grade, r.get("hgt_support"))
+        predictions[orf] = prediction_label(grade, r.get("hgt_support"), r.get("flags"))
         limited_count += grade == "hgt_candidate" and r.get("hgt_support") == "limited"
         if orf in tree_pages and orf in plotted_orfs:
             links.append(["Gene tree", href + "?orf=" + encoded_orf + "#inline-tree"])
@@ -122,6 +123,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 "<p>ORFs with zero primary reciprocal best hits are checked again with at least 50% coverage of both "
                 "proteins in both directions. The Flags column marks these results as 50% RBH fallback.</p>"
             )
+            identity_floor = parameters.get("orthologous_fallback_min_identity")
+            if identity_floor is not None:
+                hit_criteria += (
+                    "<p><strong>Orthologous (low coverage)</strong> marks vertical-compatible evidence from partial "
+                    "alignments. The best hit must be close. The only available close hit or the two best close hits "
+                    f"must have at least {identity_floor:g}% amino acid identity, and each must beat the best outside hit "
+                    f"by more than {ORTHOLOGOUS_MARGIN:g} after normalization when an outside hit exists. "
+                    "This label describes the aligned region. ORF and region scores use the standard quality rule.</p>"
+                )
     median_criteria = ""
     if adaptive:
         query_cover = parameters["min_query_cover"]

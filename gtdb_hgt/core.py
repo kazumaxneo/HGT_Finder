@@ -116,6 +116,7 @@ SCORE_DEFINITIONS = {
 }
 DISTAL_SCORE_METHODS = ("top-hit", "median")
 ORTHOLOGOUS_MARGIN = 0.02
+ORTHOLOGOUS_FALLBACK_MIN_IDENTITY = 80.0
 LIMITED_HGT_MIN_NORMALIZED = 0.70
 
 
@@ -140,13 +141,17 @@ def adaptive_hit_count(species_count):
     return max(2, min(half, upper_limit))
 
 
-def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality):
+def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality, *, low_coverage=False):
     """Use one or two close species as additional support for a vertical call."""
     if top_group != "close" or not close_hits or not self_bitscore or self_bitscore <= 0:
         return ""
     selected = nlargest(2, close_hits, key=lambda hit: (hit["bitscore"], hit.get("qcov", 0),
                                                        hit.get("scov", 0), hit.get("sseqid", "")))
-    if min_hit_quality and any(q is None or q < min_hit_quality for q in map(hit_quality, selected)):
+    if low_coverage:
+        if any((hit.get("pident") or 0) < ORTHOLOGOUS_FALLBACK_MIN_IDENTITY or
+               min(hit.get("qcov") or 0, hit.get("scov") or 0) < .5 for hit in selected):
+            return ""
+    elif min_hit_quality and any(q is None or q < min_hit_quality for q in map(hit_quality, selected)):
         return ""
     weakest = selected[-1]["bitscore"]
     if best_distal is not None and (weakest - best_distal) / self_bitscore <= ORTHOLOGOUS_MARGIN:
