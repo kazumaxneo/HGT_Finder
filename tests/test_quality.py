@@ -122,7 +122,7 @@ class QualityTests(unittest.TestCase):
                         f.write(f"{q}\t{g}::p\t{identity}\t100\t0\t0\t1\t100\t1\t100\t1e-50\t{bits}\t100\t100\n")
             args=["analyze","--hits",str(root/"hits.tsv"),"--self-hits",str(root/"self.tsv"),
                   "--genes",str(root/"genes.tsv"),"--taxonomy",str(root/"tax.tsv"),"--query-genome","self",
-                  "--out",str(root/"out"),"--assume-unlimited-hits","--sankey",
+                  "--out",str(root/"out"),"--hit-mode","forward","--assume-unlimited-hits","--sankey",
                   "--window","1","--min-valid","1","--min-region-orfs","1"]
             with contextlib.redirect_stdout(io.StringIO()):main(args)
             run=json.loads((root/"out/run.json").read_text())

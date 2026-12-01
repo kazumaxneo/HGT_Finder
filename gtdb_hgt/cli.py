@@ -19,6 +19,7 @@ from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tsv_write)
 from .report import write_report
+from .rbh import retain_reciprocal_hits
 from .search import SENSITIVITY_MODES, build_db, search, search_self
 from .storage import SpeciesHitStore
 from .sankey import assign_orfs_by_rank, DISPLAY_RANKS, attach_regions, write_sankey, replot_from_run
@@ -45,7 +46,7 @@ def add_phylogeny_options(p, required=False):
 
 
 def add_inference_options(p, *, required=False):
-    p.add_argument("--reference-faa", type=Path, required=required, help="Encoded proteins.faa from build-db")
+    p.add_argument("--reference-faa", type=Path, required=required, help="Encoded proteins.faa for RBH scoring or gene trees")
     p.add_argument("--tree-jobs", type=int, default=4, help="Maximum concurrent gene tree builds")
     p.add_argument("--tree-max-refs", type=int, default=48, help="Maximum reference species per gene tree")
     p.add_argument("--tree-min-coverage", type=float, default=.8, help="Minimum query and reference span coverage")
@@ -70,8 +71,10 @@ def add_analysis(p):
                    help="Explicit close-hit censoring policy: zero (flagged) or NA")
     p.add_argument("--score-method", choices=SCORE_DEFINITIONS, default="adaptive",
                    help="Adaptive upper-hit medians (default), or medians of all hits")
-    p.add_argument("--min-query-cover", type=float, help="Minimum query coverage (default 0.6; 0.5 with all-hits)")
-    p.add_argument("--min-subject-cover", type=float, help="Minimum subject coverage (default 0.6; 0.5 with all-hits)")
+    p.add_argument("--hit-mode", choices=("rbh", "forward"), default="rbh",
+                   help="Score reciprocal best hits (default) or use the previous forward-only approach")
+    p.add_argument("--min-query-cover", type=float, help="Minimum query coverage (default 0.8 with RBH)")
+    p.add_argument("--min-subject-cover", type=float, help="Minimum subject coverage (default 0.8 with RBH)")
     p.add_argument("--min-hit-quality", type=float, default=0.5,
                    help="WAAFLE-inspired protein quality floor: identity/100 * query coverage * subject coverage (default 0.5, provisional; 0 disables). Keeps comparison hits; weak evidence becomes NA.")
     p.add_argument("--evalue", type=float, default=1e-10)
@@ -124,7 +127,8 @@ def parser():
     ana.add_argument("--self-hits", required=True, type=Path)
     ana.add_argument("--genes", required=True, type=Path)
     ana.add_argument("--out", required=True, type=Path)
-    ana.add_argument("--query-faa", type=Path, help="Translated ORFs for gene tree inference")
+    ana.add_argument("--query-faa", type=Path, help="Translated ORFs for RBH scoring or gene trees")
+    ana.add_argument("--threads", type=int, default=4, help="DIAMOND threads for reciprocal searching")
     ana.add_argument("--diamond", default="diamond")
     ana.add_argument("--assume-unlimited-hits", action="store_true", help="Explicit attestation for external hit files without search manifest")
     add_analysis(ana)
@@ -176,27 +180,24 @@ def parser():
 
 
 def validate(a):
-    infer = bool(getattr(a, "reference_faa", None))
+    infer = bool(getattr(a, "host_tree", None) and not getattr(a, "phylogeny_dir", None)
+                 and hasattr(a, "reference_faa"))
     if getattr(a, "query_dna", None):
         if not a.query_dna.is_file():
             raise ValueError("--query-dna must be an existing FASTA or GenBank file")
         if getattr(a, "genbank", None):
             raise ValueError("--genbank already supplies the query DNA; use --query-dna with saved hits or query proteins")
     if hasattr(a, "phylogeny_dir"):
-        if infer and a.phylogeny_dir:
-            raise ValueError("Choose either --reference-faa for inference or --phylogeny-dir for existing trees")
         if not a.phylogeny_dir and not infer and (a.host_tree or a.query_tip or a.focus):
-            raise ValueError("--host-tree, --query-tip and --focus require --phylogeny-dir or --reference-faa")
+            raise ValueError("--query-tip and --focus need --phylogeny-dir or a host tree for inference")
         if a.phylogeny_dir and not a.phylogeny_dir.is_dir():
             raise ValueError("--phylogeny-dir must be an existing directory")
         if a.host_tree and not a.host_tree.is_file():
             raise ValueError("--host-tree must be an existing Newick file")
         a.focal_points = parse_focal_points(a.focus)
     if infer:
-        if not a.host_tree or not a.host_tree.is_file() or not a.reference_faa.is_file():
-            raise ValueError("Gene tree inference needs existing --host-tree and --reference-faa files")
-        if a.command == "analyze" and (not a.query_faa or not a.query_faa.is_file()):
-            raise ValueError("Gene tree inference with analyze needs --query-faa")
+        if not a.host_tree.is_file():
+            raise ValueError("--host-tree must be an existing Newick file")
         if a.tree_jobs < 1 or a.tree_max_refs < 4 or not 0 < a.tree_min_coverage <= 1:
             raise ValueError("Require positive --tree-jobs, --tree-max-refs >= 4 and coverage in (0, 1]")
     if hasattr(a, "distribution_max_taxa") and a.distribution_max_taxa < 1:
@@ -210,7 +211,7 @@ def validate(a):
     if hasattr(a, "evalue") and (not math.isfinite(a.evalue) or a.evalue <= 0):
         raise ValueError("evalue must be finite and positive")
     if hasattr(a, "close_rank"):
-        default_coverage = 0.6 if a.score_method == "adaptive" else 0.5
+        default_coverage = .8 if a.hit_mode == "rbh" else (.6 if a.score_method == "adaptive" else .5)
         for option in ("min_query_cover", "min_subject_cover"):
             if getattr(a, option) is None:
                 setattr(a, option, default_coverage)
@@ -220,6 +221,8 @@ def validate(a):
             raise ValueError("Species count requirements must be positive")
         if not 0 <= a.min_query_cover <= 1 or not 0 <= a.min_subject_cover <= 1:
             raise ValueError("Coverage fractions must be between 0 and 1")
+        if a.hit_mode == "rbh" and min(a.min_query_cover, a.min_subject_cover) < .8:
+            raise ValueError("RBH scoring requires at least 0.8 coverage on both proteins")
         if a.max_gap_bp < 0 or a.min_region_orfs < 1:
             raise ValueError("max-gap-bp must be nonnegative and min-region-orfs positive")
         if not math.isfinite(a.threshold):
@@ -231,6 +234,28 @@ def validate(a):
             raise ValueError("Sankey species requirement and display limits must be positive")
         if not math.isfinite(a.sankey_margin) or not 0 <= a.sankey_margin < 1:
             raise ValueError("Sankey margin must be finite and between 0 (inclusive) and 1 (exclusive)")
+
+
+def search_provenance(hits):
+    path = hits.with_suffix(hits.suffix + ".json")
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def resolve_protein_inputs(a):
+    if a.hit_mode != "rbh" and not (a.host_tree and not a.phylogeny_dir):
+        return
+    provenance = search_provenance(a.hits) if a.command == "analyze" else {}
+    db = getattr(a, "db", None)
+    if not db and provenance.get("database"):
+        db = Path(provenance["database"])
+    if a.reference_faa is None and db:
+        a.reference_faa = db.parent / "proteins.faa"
+    if a.query_faa is None and provenance.get("query"):
+        a.query_faa = Path(provenance["query"])
+    if not a.reference_faa or not a.reference_faa.is_file():
+        raise ValueError("RBH scoring or tree inference needs --reference-faa (encoded proteins.faa from build-db)")
+    if not getattr(a, "genbank", None) and (not a.query_faa or not a.query_faa.is_file()):
+        raise ValueError("RBH scoring or tree inference needs --query-faa (translated ORFs)")
 
 
 def analyze(a, folder: Path):
@@ -257,19 +282,24 @@ def analyze(a, folder: Path):
             raise ValueError(f"Unknown distribution ORF IDs: {sorted(unknown_orfs)[:5]}")
     selfs = self_scores(a.self_hits)
     subject_map = read_subject_map(a.subject_map)
-    search_manifest = a.hits.with_suffix(a.hits.suffix + ".json")
-    provenance = json.loads(search_manifest.read_text()) if search_manifest.exists() else {}
+    provenance = search_provenance(a.hits)
     unlimited = provenance.get("max_target_seqs") == 0 or getattr(a, "assume_unlimited_hits", False)
     missing_policy = a.missing_close
     warnings = []
+    if a.hit_mode == "rbh" and provenance.get("max_target_seqs", 0) not in (None, 0):
+        warnings.append("The input forward search already limited hits per query.")
     if not unlimited and missing_policy == "zero":
         missing_policy = "na"
         warnings.append("Missing-close policy changed to NA: unlimited hit output was not verified.")
     disk = SpeciesHitStore(folder / "species_hits.sqlite", taxa, a.close_rank, a.donor_rank, query_tax)
+    rbh_stats = None
     try:
         best, counts, audit = collect_hits(a.hits, taxa, query_tax, a.close_rank, a.donor_rank,
                                          a.self_exclude_rank, a.query_genome, subject_map, a.evalue,
                                          a.min_query_cover, a.min_subject_cover, disk)
+        if a.hit_mode == "rbh":
+            rbh_stats = retain_reciprocal_hits(disk.db, a.query_faa, a.reference_faa, folder,
+                                               diamond=a.diamond, jobs=a.threads, coverage=.8, evalue=a.evalue)
         scored, summaries = score_genes(genes, best, counts, selfs, taxa, query_tax,
                                        a.close_rank, a.donor_rank, a.self_exclude_rank, a.query_genome,
                                        a.min_close_species, a.min_donor_species, missing_policy, a.min_hit_quality,
@@ -293,6 +323,7 @@ def analyze(a, folder: Path):
     parameters = {k: getattr(a, k) for k in ("close_rank", "donor_rank", "self_exclude_rank", "min_close_species", "min_donor_species", "min_query_cover", "min_subject_cover", "min_hit_quality", "evalue", "window", "min_valid", "max_gap_bp", "threshold", "min_region_orfs")}
     parameters["missing_close"] = missing_policy
     parameters["score_method"] = a.score_method
+    parameters["hit_mode"] = a.hit_mode
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),
                 "database_label": a.database_label, "query_taxonomy": query_tax, "query_genome": a.query_genome,
                 "parameters": parameters, "warnings": warnings, "search": provenance,
@@ -307,6 +338,9 @@ def analyze(a, folder: Path):
                            "taxonomy_sha256": digest(a.taxonomy), "genes_sha256": digest(a.genes)}}
     if origin_spanning_orfs:
         manifest["linear_window_origin_crossing_orfs"] = sorted(origin_spanning_orfs)
+    if rbh_stats is not None:
+        manifest["rbh"] = {**rbh_stats, "query_faa": str(a.query_faa.resolve()),
+                           "reference_faa": str(a.reference_faa.resolve())}
     if a.subject_map:
         manifest["inputs"]["subject_map"] = str(a.subject_map.resolve())
     if a.hit_distributions or a.distribution_orf:
@@ -327,7 +361,7 @@ def analyze(a, folder: Path):
                                       distribution_orfs=manifest["hit_distributions"]["orf_ids"])
         rows_by_rank = {rank: attach_regions(values, scored, regions) for rank, values in assignments.items()}
         write_sankey(folder, rows_by_rank[a.sankey_rank], manifest, regions, rows_by_rank)
-    if a.reference_faa:
+    if a.host_tree and not a.phylogeny_dir:
         dump_json(folder / "run.json", manifest)
         labels = {r["orf_id"]: r for r in scored}
         manifest["branch_distances"] = infer_and_plot(a, folder, folder / "gene_phylogenies", labels, report_root=folder)
@@ -401,6 +435,8 @@ def main(argv=None):
     a = parser().parse_args(argv)
     try:
         validate(a)
+        if a.command in ("run", "analyze"):
+            resolve_protein_inputs(a)
         if a.command == "prepare":
             fresh_output(a.out)
             print(json.dumps(prepare_genbank(a.genbank, a.out)))

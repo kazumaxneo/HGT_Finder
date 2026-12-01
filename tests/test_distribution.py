@@ -104,7 +104,7 @@ class DistributionTests(unittest.TestCase):
             main(['analyze','--hits',str(root/'hits.tsv'),'--self-hits',str(root/'self.tsv'),
                   '--genes',str(root/'genes.tsv'),'--taxonomy',str(root/'taxonomy.tsv'),
                   '--query-taxonomy','d__Bacteria;p__P;c__C;o__O;f__F;g__Host;s__Host query',
-                  '--out',str(root/'out'),'--sankey','--distribution-orf','q'])
+                  '--out',str(root/'out'),'--hit-mode','forward','--sankey','--distribution-orf','q'])
             index=root/'out/hit_distributions/index.html'
             self.assertTrue(index.is_file())
             report=(root/'out/report.html').read_text()

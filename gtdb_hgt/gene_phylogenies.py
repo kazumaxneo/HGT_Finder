@@ -143,14 +143,23 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
     print(f"Preparing {len(labels):,} gene trees using up to {max_refs} references per gene", flush=True)
     with TemporaryDirectory(dir=out) as tmp:
         scratch = Path(tmp)
-        reverse = reverse_best_hits(proteins, query_faa, scratch, out, diamond, jobs, coverage,
-                                    manifest["parameters"]["evalue"]) if proteins else {}
-        print(f"Reverse search retained {len(reverse):,} reference proteins", flush=True)
+        rbh = manifest.get("rbh", {})
+        cached_rbh = (rbh.get("reverse_min_coverage", -1) >= coverage
+                      and Path(rbh["query_faa"]).resolve() == query_faa.resolve()
+                      and Path(rbh["reference_faa"]).resolve() == reference_faa.resolve())
+        reverse = {}
+        if cached_rbh:
+            print("Using reciprocal best hits from the scoring run", flush=True)
+        elif proteins:
+            reverse = reverse_best_hits(proteins, query_faa, scratch, out, diamond, jobs, coverage,
+                                        manifest["parameters"]["evalue"])
+            print(f"Reverse search retained {len(reverse):,} reference proteins", flush=True)
 
         def build(orf):
             rows = candidates.get(orf, [])
             missing_fasta = sum(row["subject"] not in proteins for row in rows) if len(rows) >= 3 else 0
-            refs = select_refs([row for row in rows if reverse.get(row["subject"]) == orf],
+            refs = select_refs([row for row in rows if row["subject"] in proteins and
+                                (cached_rbh or reverse.get(row["subject"]) == orf)],
                                query_genus, distance, max_refs)
             status = dict(orf_id=orf, gene=labels[orf].get("gene", ""), candidate_refs=len(rows),
                           missing_reference_sequences=missing_fasta, retained_refs=len(refs))

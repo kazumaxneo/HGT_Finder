@@ -56,13 +56,24 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
                          links={1: links} if links else {}, zoom_columns=zoom_columns, sort_values=sort_values))
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
+    hit_criteria = ""
+    if parameters.get("hit_mode") == "rbh":
+        query_cover = parameters["min_query_cover"]
+        subject_cover = parameters["min_subject_cover"]
+        hit_criteria = (
+            f"<p>Scoring uses one best hit per species after applying at least {query_cover:.0%} query and "
+            f"{subject_cover:.0%} subject coverage. Each hit must return the original ORF as its unique best hit "
+            "with at least 80% coverage of both proteins. All qualifying hits are available to scoring.</p>"
+        )
     median_criteria = ""
     if adaptive:
         query_cover = parameters["min_query_cover"]
         subject_cover = parameters["min_subject_cover"]
+        if not hit_criteria:
+            hit_criteria = (f"<p>Scoring uses one best hit per species after applying at least {query_cover:.0%} "
+                            f"query and {subject_cover:.0%} subject coverage.</p>")
         median_criteria = (
-            f"<p>Scoring uses one best hit per species with at least {query_cover:.0%} query and "
-            f"{subject_cover:.0%} subject coverage. Each group is scored by the median of its top k "
+            "<p>Each group is scored by the median of its top k "
             "bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
             "<p>Close used / valid gives k / N for the close group. Distal used / valid gives k / N "
             "for the selected candidate taxon.</p>"
@@ -71,7 +82,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>{median_criteria}</details>'''
+<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>{hit_criteria}{median_criteria}</details>'''
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]

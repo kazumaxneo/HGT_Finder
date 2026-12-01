@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
+from unittest.mock import patch
 
-from gtdb_hgt.cli import parser, validate
+from gtdb_hgt.cli import main, parser, validate
 from gtdb_hgt.core import adaptive_hit_count, collect_hits, inheritance_call, score_genes, smooth_and_regions
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
@@ -50,6 +51,30 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(inheritance_call(r, .15, 3), "hgt_candidate")
             self.assertTrue(r["eligible_for_window"])
             self.assertEqual(r["excluded_self"], 1)
+
+    def test_analyze_scores_only_reciprocal_hits_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            hits = root / "hits.tsv"
+            self.write_hits(hits)
+            (root / "tax.tsv").write_text("".join(f"{key}\t{';'.join(tax.values())}\n" for key, tax in self.taxa.items()))
+            (root / "genes.tsv").write_text("orf_id\tcontig\tstart\tend\nq1\tc\t1\t90\n")
+            (root / "self.tsv").write_text("q1\tq1\t100\t100\t0\t0\t1\t100\t1\t100\t0\t500\t100\t100\n")
+            (root / "query.faa").write_text(">q1\nMK\n")
+            refs = ("c1::p", "c2::p", "c3::p", "d1::p", "d2::p", "d3::p")
+            (root / "proteins.faa").write_text("".join(f">{r}\nMK\n" for r in refs))
+            with patch("gtdb_hgt.rbh.reverse_best_hits", return_value={r: "q1" for r in refs[:4]}) as reverse:
+                main(["analyze", "--hits", str(hits), "--genes", str(root / "genes.tsv"),
+                      "--taxonomy", str(root / "tax.tsv"), "--query-genome", "self",
+                      "--self-hits", str(root / "self.tsv"), "--query-faa", str(root / "query.faa"),
+                      "--reference-faa", str(root / "proteins.faa"), "--out", str(root / "out")])
+            self.assertEqual(set(reverse.call_args.args[0]), set(refs))
+            self.assertEqual(reverse.call_args.args[-2], .8)
+            with (root / "out/orf_scores.tsv").open() as handle:
+                row = next(csv.DictReader(handle, delimiter="\t"))
+            self.assertEqual((row["close_hit_species"], row["distal_hit_species"]), ("3", "1"))
+            self.assertEqual(row["inheritance_call"], "unresolved")
+            self.assertIn("sparse_distal_support", row["flags"])
 
     def test_cross_group_bit_score_tie_is_explicit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -190,14 +215,15 @@ class DefaultTests(unittest.TestCase):
         validate(a)
         self.assertEqual(a.close_rank, "genus")
         self.assertEqual(a.score_method, "adaptive")
-        self.assertEqual((a.min_query_cover, a.min_subject_cover), (.6, .6))
+        self.assertEqual(a.hit_mode, "rbh")
+        self.assertEqual((a.min_query_cover, a.min_subject_cover), (.8, .8))
         self.assertEqual(a.window, 5)
         self.assertEqual(a.max_target_seqs, 0)
 
     def test_legacy_method_and_explicit_coverage(self):
         a = parser().parse_args(["analyze", "--hits", "hits.tsv", "--self-hits", "self.tsv",
                                  "--genes", "genes.tsv", "--taxonomy", "tax.tsv", "--query-genome", "GCA_1.1",
-                                 "--out", "run", "--score-method", "all-hits", "--min-query-cover", "0.7"])
+                                 "--out", "run", "--hit-mode", "forward", "--score-method", "all-hits", "--min-query-cover", "0.7"])
         validate(a)
         self.assertEqual((a.min_query_cover, a.min_subject_cover), (.7, .5))
 
