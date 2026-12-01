@@ -47,6 +47,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         scored_species_fields["donor_scored_species"] = "donor_species"
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
+    narrow_margin = parameters.get("orthology_narrow_margin_rbh")
     normalized = any("close_normalized_bitscore" in r for r in scores)
     mobile = manifest.get("mobile_annotations")
     if normalized:
@@ -70,7 +71,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 v = v or "-"
             if f == "flags":
                 v = ((v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
-                     .replace("orthology_low_coverage", "Orthology supported by partial alignments"))
+                     .replace("orthology_low_coverage", "Orthology supported by partial alignments")
+                     .replace("orthology_narrow_margin", f"Top close RBH leads by at most {ORTHOLOGOUS_MARGIN:g} after normalization"))
                 v = "; ".join(HGT_RBH_NOTES.get(flag, flag) for flag in v.split(";"))
                 if r.get("orthologous_support") == "single_close_hit":
                     v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
@@ -128,11 +130,12 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             )
             identity_floor = parameters.get("orthologous_fallback_min_identity")
             if identity_floor is not None:
+                gap_requirement = "after normalization" if narrow_margin else f"by more than {ORTHOLOGOUS_MARGIN:g} after normalization"
                 hit_criteria += (
                     "<p><strong>Orthologous (low coverage)</strong> marks vertical-compatible evidence from partial "
                     "alignments. The strongest hit overall must be close, "
                     f"have at least {identity_floor:g}% amino acid identity, and beat the best outside hit "
-                    f"by more than {ORTHOLOGOUS_MARGIN:g} after normalization when an outside hit exists. "
+                    f"{gap_requirement} when an outside hit exists. "
                     "This label describes the aligned region. ORF and region scores use the standard quality rule.</p>"
                 )
     median_criteria = ""
@@ -176,6 +179,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             f"after normalization. If close hits are available, it must exceed their highest normalized score by at least {threshold:g}. "
             "These calls appear under the HGT filter. ORF and region scores follow the standard criteria.</p>"
         )
+    comparison_requirement = f"by more than {ORTHOLOGOUS_MARGIN:g}"
+    narrow_criteria = ""
+    if narrow_margin:
+        comparison_requirement = "in the retained reciprocal best hits"
+        narrow_criteria = (
+            f"<p><strong>Orthologous (narrow margin)</strong> marks a close-group lead of at most {ORTHOLOGOUS_MARGIN:g} "
+            "in normalized bit score when the standard call was inconclusive. Both notes appear when this conclusion "
+            "also relies on a partial alignment.</p>"
+        )
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. An ORF can qualify through
 its score or through support from the strongest close hit.</li>
@@ -183,8 +195,8 @@ its score or through support from the strongest close hit.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
 <p>The standard HGT call requires quality checks and hits in at least {min_close} close reference species. For additional Orthologous
 calls, the strongest hit overall must be close and pass the quality filter. When an outside hit is present, the normalized
-score of the best close hit must exceed the strongest outside hit by more than {ORTHOLOGOUS_MARGIN:g}.
-The Flags column notes support from the best close hit.</p>
+score of the best close hit must exceed the strongest outside hit {comparison_requirement}.
+The Flags column notes support from the best close hit.</p>{narrow_criteria}
 <p>{hit_columns[0]} and {hit_columns[1]} count distinct species across all retained hits.</p>
 <p>The distal taxon support threshold applies to the standard HGT call. If no distal taxon reaches that threshold, the strongest
 distal hit can still be used for an Orthologous call when it scores at or below the close median and the best

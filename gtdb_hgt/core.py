@@ -140,7 +140,8 @@ def adaptive_hit_count(species_count):
     return max(2, min(half, upper_limit))
 
 
-def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality, *, low_coverage=False):
+def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality, *,
+                        low_coverage=False, allow_narrow_margin=False):
     """Use the strongest close hit as additional support for a vertical call."""
     if top_group != "close" or not close_hits or not self_bitscore or self_bitscore <= 0:
         return ""
@@ -153,8 +154,12 @@ def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_h
         quality = hit_quality(top)
         if quality is None or quality < min_hit_quality:
             return ""
-    if best_distal is not None and (top["bitscore"] - best_distal) / self_bitscore <= ORTHOLOGOUS_MARGIN:
-        return ""
+    if best_distal is not None:
+        margin = (top["bitscore"] - best_distal) / self_bitscore
+        if margin <= 0:
+            return ""
+        if margin <= ORTHOLOGOUS_MARGIN:
+            return "best_close_hit_narrow_margin" if allow_narrow_margin else ""
     return "best_close_hit"
 
 
@@ -342,11 +347,30 @@ def inheritance_call(row, threshold, min_close_species):
             return "hgt_candidate"
         if score <= 0 and row.get("top_hit_group") == "close":
             return "vertical_compatible"
-    if row.get("orthologous_support") in ("best_close_hit", "single_close_hit", "two_close_hits"):
+    if row.get("orthologous_support") in ("best_close_hit", "best_close_hit_narrow_margin",
+                                          "single_close_hit", "two_close_hits"):
         return "vertical_compatible"
     if row.get("hgt_support") == "limited":
         return "hgt_candidate"
     return "unresolved"
+
+
+def apply_close_rbh_orthology(row, close_hits, best_distal, *, coverage_fallback=False):
+    """Resolve a close top RBH after the standard ORF decision remains inconclusive."""
+    if row["inheritance_call"] != "unresolved":
+        return
+    args = close_hits, best_distal, row["top_hit_group"], row["self_bitscore"], row["min_hit_quality"]
+    support = orthologous_support(*args, allow_narrow_margin=True)
+    flags = [row["flags"]]
+    if not support and coverage_fallback:
+        support = orthologous_support(*args, low_coverage=True, allow_narrow_margin=True)
+        if support:
+            flags.append("orthology_low_coverage")
+    if support:
+        if support == "best_close_hit_narrow_margin":
+            flags.append("orthology_narrow_margin")
+        row.update(inheritance_call="vertical_compatible", orthologous_support=support,
+                   flags=";".join(filter(None, flags)))
 
 
 def apply_top_rbh_hgt(row):

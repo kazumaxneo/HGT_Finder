@@ -16,8 +16,8 @@ from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
 from .core import (DISTAL_SCORE_METHODS, ORTHOLOGOUS_FALLBACK_MIN_IDENTITY, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS,
-                   apply_top_rbh_hgt, collect_hits, inheritance_call,
-                   orthologous_support, score_definition, score_genes, self_scores, smooth_and_regions)
+                   apply_close_rbh_orthology, apply_top_rbh_hgt, collect_hits, inheritance_call,
+                   score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (DEFAULT_EVALUE, RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tax_key, tsv_write)
@@ -384,20 +384,15 @@ def analyze(a, folder: Path):
         for row in scored:
             row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
             row["hgt_support"] = ""
-            if row["orf_id"] in fallback_orfs:
-                flags = [flag for flag in row["flags"].split(";") if flag] + ["rbh_50pct_fallback"]
+            coverage_fallback = row["orf_id"] in fallback_orfs
+            if coverage_fallback:
+                row["flags"] = ";".join(filter(None, (row["flags"], "rbh_50pct_fallback")))
+            if a.hit_mode == "rbh":
                 if row["inheritance_call"] == "unresolved" and row["top_hit_group"] == "close":
                     hits = best.get(row["orf_id"], {}).values()
                     close = [hit for hit in hits if hit["group"] == "close"]
                     best_distal = max((hit["bitscore"] for hit in hits if hit["group"] == "distal"), default=None)
-                    support = orthologous_support(close, best_distal, row["top_hit_group"], row["self_bitscore"],
-                                                  a.min_hit_quality, low_coverage=True)
-                    if support:
-                        row["orthologous_support"] = support
-                        row["inheritance_call"] = "vertical_compatible"
-                        flags.append("orthology_low_coverage")
-                row["flags"] = ";".join(flags)
-            if a.hit_mode == "rbh":
+                    apply_close_rbh_orthology(row, close, best_distal, coverage_fallback=coverage_fallback)
                 apply_top_rbh_hgt(row)
         assignments = assign_orfs_by_rank(genes, best, query_tax, DISPLAY_RANKS,
                                          a.sankey_min_species, a.sankey_margin, a.sankey_method) if a.sankey else None
@@ -422,6 +417,7 @@ def analyze(a, folder: Path):
     if a.hit_mode == "rbh":
         parameters["rbh_coverage_fallback"] = a.rbh_coverage_fallback
         parameters["hgt_top_rbh"] = True
+        parameters["orthology_narrow_margin_rbh"] = True
         if a.rbh_coverage_fallback:
             parameters["orthologous_fallback_min_identity"] = ORTHOLOGOUS_FALLBACK_MIN_IDENTITY
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),

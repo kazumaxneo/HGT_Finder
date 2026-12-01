@@ -28,8 +28,12 @@ def hgt_rbh_note(flags):
 def prediction_label(call, hgt_support="", flags=""):
     if call == "hgt_candidate" and hgt_support == "limited":
         return "HGT (limited support)"
-    if call == "vertical_compatible" and "orthology_low_coverage" in (flags or "").split(";"):
-        return "Orthologous (low coverage)"
+    if call == "vertical_compatible":
+        evidence = set((flags or "").split(";"))
+        labels = [label for flag, label in (("orthology_low_coverage", "low coverage"),
+                                            ("orthology_narrow_margin", "narrow margin")) if flag in evidence]
+        if labels:
+            return f"Orthologous ({', '.join(labels)})"
     return INHERITANCE_LABELS.get(call, "Unknown")
 
 

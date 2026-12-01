@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gtdb_hgt.cli import main, parser, validate
-from gtdb_hgt.core import (adaptive_hit_count, apply_top_rbh_hgt, collect_hits, inheritance_call,
+from gtdb_hgt.core import (adaptive_hit_count, apply_close_rbh_orthology, apply_top_rbh_hgt, collect_hits, inheritance_call,
                            orthologous_support, score_genes, smooth_and_regions)
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
@@ -101,6 +101,33 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual((row["inheritance_call"], row["hgt_support"]), ("hgt_candidate", "limited"))
             self.assertEqual(row["orf_score"], "")
             self.assertEqual(row["eligible_for_window"], "False")
+            hits.write_text(hits.read_text().replace("\t350\t", "\t455\t"))
+            with patch("gtdb_hgt.rbh.reverse_best_hits", return_value={r: "q1" for r in refs[:5]}):
+                main([*args, "--out", str(root / "narrow")])
+            with (root / "narrow/orf_scores.tsv").open() as handle:
+                row = next(csv.DictReader(handle, delimiter="\t"))
+            self.assertGreater(float(row["orf_score"]), 0)
+            self.assertLess(float(row["orf_score"]), .15)
+            self.assertEqual(row["inheritance_call"], "vertical_compatible")
+            self.assertIn("orthology_narrow_margin", row["flags"].split(";"))
+
+    def test_narrow_close_rbh_still_requires_a_positive_lead_and_alignment_quality(self):
+        source = dict(inheritance_call="unresolved", top_hit_group="close", self_bitscore=275,
+                      min_hit_quality=.5, flags="rbh_50pct_fallback", orf_score=.003636)
+        full = dict(bitscore=265, pident=95.3, qcov=1., scov=.992)
+        partial = dict(full, qcov=.6, scov=.5)
+        for hit, outside, fallback, expected in (
+                (full, 261, False, "orthology_narrow_margin"),
+                (full, 265, False, ""),
+                (partial, 261, False, ""),
+                (partial, 261, True, "orthology_low_coverage;orthology_narrow_margin"),
+                (dict(partial, pident=79.9), 261, True, "")):
+            with self.subTest(hit=hit, outside=outside, fallback=fallback):
+                row = dict(source, flags=source["flags"] if fallback else "")
+                apply_close_rbh_orthology(row, [hit], outside, coverage_fallback=fallback)
+                self.assertEqual(row["inheritance_call"], "vertical_compatible" if expected else "unresolved")
+                self.assertEqual(row["orf_score"], source["orf_score"])
+                self.assertEqual(row["flags"].removeprefix("rbh_50pct_fallback").lstrip(";"), expected)
 
     def test_limited_hgt_accepts_a_single_outside_top_or_tie(self):
         for group, label, note in (("distal", "hgt_candidate", "hgt_outside_top_rbh"),
