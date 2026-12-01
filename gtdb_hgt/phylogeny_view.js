@@ -18,7 +18,8 @@ const phylogenyView = (() => {
 
   function treeNote(layout) {
     const units = layout.scale ? 'Branch lengths are in substitutions per site.' : 'Zero-length branches are spaced by topology.';
-    return `Branches with a single taxon use its color. Mixed clades are gray. ${units}`;
+    const threeTips = layout.tips === 3 ? ' This three-tip tree shows branch lengths. Comparing unrooted splits requires at least four tips.' : '';
+    return `Branches with a single taxon use its color. Mixed clades are gray. ${units}${threeTips}`;
   }
 
   function treeSvg(entry, rankIndex, focus) {

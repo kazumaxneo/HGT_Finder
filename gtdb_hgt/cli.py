@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
-from .branch_distances import parse_focal_points, plot_branch_distances
+from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
 from .core import (DISTAL_SCORE_METHODS, SCORE_DEFINITIONS, collect_hits, inheritance_call,
                    score_definition, score_genes, self_scores, smooth_and_regions)
@@ -405,7 +405,7 @@ def analyze(a, folder: Path):
     elif a.phylogeny_dir:
         available = {r["orf_id"]: r for r in scored}
         selected = [orf for orf in available if (a.phylogeny_dir / orf).parent == a.phylogeny_dir
-                    and any((a.phylogeny_dir / orf / n).is_file() for n in ("gene.nwk", "full.fasttree.nwk"))]
+                    and has_plot_input(a.phylogeny_dir / orf)]
         if not selected:
             raise ValueError("No saved phylogenies match the run's ORF IDs")
         branch_report = plot_branch_distances(a.phylogeny_dir, folder / "branch_distances",

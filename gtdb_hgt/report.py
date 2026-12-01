@@ -24,6 +24,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     rows = []
     distances = manifest.get("branch_distances", {})
     plotted_orfs = set(distances.get("orf_ids", []))
+    blastp_only = set(distances.get("blastp_only_orf_ids", []))
     tree_pages = distances.get("orf_tree_pages", {})
     tree_status = {}
     status_path = path.parent / distances["status_tsv"] if distances.get("status_tsv") else None
@@ -67,7 +68,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         if orf in plotted_orfs:
             page = distances.get("orf_pages", {}).get(orf)
             href = ((Path(distances["index"]).parent / page).as_posix() if page else distances["index"])
-            links.append(["Branch lengths", href + "?orf=" + encoded_orf])
+            if orf in blastp_only:
+                links.append(["BLASTP p-distance", href + "?orf=" + encoded_orf + "&metric=blastp"])
+            else:
+                links.append(["Branch lengths", href + "?orf=" + encoded_orf])
         call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
         grade = call if call in INHERITANCE_LABELS else "unresolved"
         predictions[orf] = INHERITANCE_LABELS[grade]
@@ -145,8 +149,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
     if distributions:
         resource_links.append((distributions["index"], "Hit distributions by ORF"))
     if "index" in distances:
-        link_label = "Branch lengths by gene" if distances.get("orf_pages") else "Compare branch lengths"
-        resource_links.append((distances["index"], link_label))
+        resource_links.append((distances["index"], "Distance plots by gene"))
     if "status_tsv" in distances:
         resource_links.append((distances["status_tsv"], "Plot status for all ORFs (TSV)"))
     if mobile:
@@ -157,7 +160,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
     if resource_links:
         resources = '<p>' + ' · '.join(f'<a href="{html.escape(href, quote=True)}">{text}</a>'
                                       for href, text in resource_links) + '</p>'
-    plot_count = f'<div><b>{len(plotted_orfs):,}</b>ORFs with branch-length plots</div>' if distances else ''
+    plot_count = f'<div><b>{len(plotted_orfs):,}</b>ORFs with distance plots</div>' if distances else ''
     summary = ""
     comparison = manifest.get("score_comparison")
     if comparison:

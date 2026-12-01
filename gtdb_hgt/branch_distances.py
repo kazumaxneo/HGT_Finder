@@ -91,11 +91,13 @@ def find_gene_tree(folder):
                  if (folder / name).is_file()), None)
 
 
+def has_plot_input(folder):
+    return find_gene_tree(folder) is not None or (folder / "tips.tsv").is_file()
+
+
 def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
     orf = folder.name
     gene_path = find_gene_tree(folder)
-    if gene_path is None:
-        raise ValueError(f"{orf}: gene.nwk or full.fasttree.nwk is missing")
     if shared_host:
         host, host_tips, host_hash, host_cache = shared_host
     else:
@@ -105,26 +107,28 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
             raise ValueError(f"{orf}: host.nwk or full.host.nwk is missing")
         host, host_tips = read_tree(host_path)
         host_hash, host_cache = digest(host_path), {}
-    gene, gene_tips = read_tree(gene_path)
-    shared = host_tips.keys() & gene_tips.keys()
     tip_path = folder / "tips.tsv"
     metadata, candidates = read_tips(tip_path, orf, taxonomies)
+    gene, gene_tips = read_tree(gene_path) if gene_path else (None, {})
+    shared = host_tips.keys() & (gene_tips if gene is not None else metadata).keys()
     if not query_tip and not candidates and orf in shared:
         candidates.add(orf)
     if not query_tip and len(candidates) != 1:
         raise ValueError(f"{orf}: identify the query with role=query in tips.tsv or --query-tip")
     query = query_tip or next(iter(candidates))
+    if gene is None:
+        shared = {tip for tip in shared if tip == query or metadata[tip][3] is not None}
     if query not in shared:
-        raise ValueError(f"{orf}: query tip {query!r} must be present in both trees")
+        raise ValueError(f"{orf}: query tip {query!r} is missing from the host tree, gene tree or saved hits")
     if len(shared) < 2:
-        raise ValueError(f"{orf}: no reference tips are shared by the two trees")
+        raise ValueError(f"{orf}: no reference tips can be plotted")
     if focus is not None and (focus not in shared or focus == query):
         raise ValueError(f"{orf}: focal tip {focus!r} must be a shared reference tip")
     if query not in host_cache:
         host_cache.clear()
         host_cache[query] = distances_from_query(host, host_tips, query)
     x = host_cache[query]
-    y = distances_from_query(gene, gene_tips, query)
+    y = distances_from_query(gene, gene_tips, query) if gene is not None else {}
     label = labels.get(orf, {})
     try:
         self_bitscore = float(label.get("self_bitscore") or 0)
@@ -137,19 +141,25 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
                     bitscore=bitscore, pident=identity,
                     normalized_bitscore=normalize_bitscore(bitscore, self_bitscore))
 
-    points = [dict(tip_data(tip), host=x[tip], gene=y[tip]) for tip in sorted(shared)]
-    focus_source = "manual" if focus is not None else "nearest_gene_distance"
+    points = [dict(tip_data(tip), host=x[tip], gene=y.get(tip)) for tip in sorted(shared)]
+    focus_source = "manual"
     if focus is None:
-        focus = nearest_gene_reference(points, query)
+        if gene is not None:
+            focus_source = "nearest_gene_distance"
+            focus = nearest_gene_reference(points, query)
+        else:
+            focus_source = "nearest_blastp_distance"
+            focus = min((p for p in points if p["tip"] != query), key=lambda p: (-p["pident"], p["tip"]))["tip"]
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
                  prediction=INHERITANCE_LABELS.get(label.get("inheritance_call"), "Unknown"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, focus=focus, focus_source=focus_source, points=points,
                  host_tips=len(host_tips), gene_tips=len(gene_tips),
-                 host_sha256=host_hash, gene_sha256=digest(gene_path),
+                 host_sha256=host_hash, gene_sha256=digest(gene_path) if gene_path else None,
                  tips_sha256=digest(tip_path) if tip_path.is_file() else None)
-    unplotted = {tip: tip_data(tip) for tip in sorted(gene_tips.keys() - shared)}
-    entry["tree_layout"] = gene_tree_layout(gene, unplotted)
+    if gene is not None:
+        unplotted = {tip: tip_data(tip) for tip in sorted(gene_tips.keys() - shared)}
+        entry["tree_layout"] = gene_tree_layout(gene, unplotted)
     return entry
 
 
@@ -172,13 +182,12 @@ def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=Non
     if not root.is_dir():
         raise ValueError(f"Phylogeny directory does not exist: {root}")
     focus, taxonomies, labels = focus or {}, taxonomies or {}, labels or {}
-    files = [p for p in sorted(root.iterdir()) if p.is_dir()
-             and any((p / name).is_file() for name in ("gene.nwk", "full.fasttree.nwk"))]
+    files = [p for p in sorted(root.iterdir()) if p.is_dir() and has_plot_input(p)]
     folders = {p.name: p for p in files}
     selected = list(dict.fromkeys(orfs or folders))
     if not selected or set(selected) - folders.keys():
         missing = sorted(set(selected) - folders.keys())
-        raise ValueError(f"No input tree pair found for {', '.join(missing) or root}")
+        raise ValueError(f"No tree or BLASTP plot input found for {', '.join(missing) or root}")
     if set(focus) - set(selected):
         raise ValueError("Each --focus ORF must be included in the plot selection")
     shared_host = (*read_tree(host_tree), digest(Path(host_tree)), {}) if host_tree else None
@@ -201,6 +210,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
         (out / "pages").mkdir()
     summary = dict(orfs=len(selected), orf_ids=selected, shared_reference_tips=0)
     pages, tree_pages = {}, {}
+    blastp_only = []
     status_link = ''
     if status_href:
         status_link = f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
@@ -213,6 +223,9 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
             for index, entry in enumerate(entries, start=offset + 1):
                 orf = entry["orf_id"]
+                if "tree_layout" not in entry:
+                    blastp_only.append(orf)
+                    continue
                 tree_page = f"gene_trees/{index:05d}.html"
                 tree_pages[orf] = tree_page
                 entry["tree_page"] = ("../" if paged else "") + tree_page
@@ -230,9 +243,12 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             summary["orf_pages"] = pages
         if tree_pages:
             summary["orf_tree_pages"] = tree_pages
+        if blastp_only:
+            summary["blastp_only_orf_ids"] = blastp_only
         detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
     if paged:
-        write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs, tree_pages=tree_pages)
+        write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs,
+                         tree_pages=tree_pages, blastp_only_orfs=blastp_only)
     return summary
 
 
@@ -247,20 +263,22 @@ def write_plot_page(path, entries, nav=""):
     path.write_text(page, encoding="utf-8")
 
 
-def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None, *, tree_pages=None):
+def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=None, *,
+                     tree_pages=None, blastp_only_orfs=()):
     rows = []
+    blastp_only_orfs = set(blastp_only_orfs)
     for orf in orfs:
         label = labels.get(orf, {})
         gene, product = label.get("gene") or "", label.get("product") or ""
         link = f"{pages[orf]}?orf={quote(orf, safe='')}"
         call = label.get("inheritance_call")
         grade = call if call in INHERITANCE_LABELS else "unresolved"
-        links = [["Branch lengths", link]]
+        links = [["BLASTP p-distance", link + "&metric=blastp"]] if orf in blastp_only_orfs else [["Branch lengths", link]]
         if orf in (tree_pages or {}):
             links.append(["Gene tree", link + "#inline-tree"])
         rows.append(dict(id=orf, classification=grade, cells=[INHERITANCE_LABELS[grade], orf, gene or "—", product, ""],
                          links={4: links}))
-    summary = f"{len(orfs):,} genes with branch-length plots"
+    summary = f"{len(orfs):,} genes with distance plots"
     if input_orfs is not None:
         summary += f" · {input_orfs:,} genes screened"
     status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'

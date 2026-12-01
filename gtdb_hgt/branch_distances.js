@@ -7,8 +7,9 @@
     residual: 'Observed − fitted distance', ratio: 'Observed / fitted distance',
   };
   const fmt = n => Number(n.toPrecision(4)).toString();
-  const isAutoFocus = (entry, tip) => entry.focus === tip && entry.focus_source === 'nearest_gene_distance';
-  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? 'Closest in gene tree' : 'Selected reference';
+  const autoFocusLabels = {nearest_gene_distance: 'Closest in gene tree', nearest_blastp_distance: 'Closest by BLASTP p-distance'};
+  const isAutoFocus = (entry, tip) => entry.focus === tip && Object.hasOwn(autoFocusLabels, entry.focus_source);
+  const focusLabel = (entry, tip) => isAutoFocus(entry, tip) ? autoFocusLabels[entry.focus_source] : 'Selected reference';
   const percentOfFit = point => Number.isFinite(point.ratio) ? `${fmt(100 * point.ratio)}%` : '';
   const blastpDistance = (point, query) => {
     if (point.tip === query) return 0;
@@ -169,7 +170,7 @@
   function populateTaxa() {
     taxon.replaceChildren();
     add(taxon, 'All taxa', '*');
-    const groups = modelFor(entry(), ranks.value, payload.ranks, '', 'gene', '*', null, false).groups;
+    const groups = modelFor(entry(), ranks.value, payload.ranks, '', metric.value, '*', null, false).groups;
     for (const g of [...groups.values()].sort((a,b) => a.label.localeCompare(b.label))) {
       if (g.count) add(taxon, `${g.label} (${g.count})`, g.key);
     }
@@ -188,10 +189,20 @@
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
     }
     focus.value = item.focus || '';
+    const hasGeneDistance = item.points.some(p => p.tip !== item.query && Number.isFinite(p.gene));
     const hasIdentity = item.points.some(p => p.tip !== item.query && blastpDistance(p, item.query) !== null);
-    blastpOption.disabled = !hasIdentity;
+    const canFitGeneDistance = hasGeneDistance && item.points.filter(p => p.tip !== item.query && Number.isFinite(p.gene)).length >= 4;
+    for (const option of metric.options) {
+      option.disabled = option.value === 'blastp' ? !hasIdentity :
+        option.value === 'gene' ? !hasGeneDistance : !canFitGeneDistance;
+    }
     blastpOption.textContent = hasIdentity ? 'BLASTP p-distance' : 'BLASTP p-distance (identity unavailable)';
-    if (!hasIdentity && metric.value === 'blastp') metric.value = 'gene';
+    if (metric.selectedOptions[0]?.disabled) metric.value = hasGeneDistance ? 'gene' : 'blastp';
+    el('plot-heading').textContent = hasGeneDistance ? 'Branch-length comparison' : 'BLASTP distance comparison';
+    el('tree-unavailable').hidden = hasGeneDistance;
+    el('focus-key').textContent = hasGeneDistance
+      ? 'The ring marks the closest reference in the gene tree. Select a point to change the highlighted reference.'
+      : 'The ring marks the reference with the highest BLASTP identity. Select a point to change the highlighted reference.';
     el('xmax').value = '';
     populateTaxa();
     render();
@@ -229,13 +240,15 @@
     const name = point.isQuery ? 'Query' : speciesName(point);
     const identity = point.blastp_distance === null ? '' :
       ` · BLASTP p-distance ${fmt(point.blastp_distance)} (${fmt(point.pident)}% identity)`;
-    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${identity}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${normalized}${score}`;
+    const geneDistance = Number.isFinite(point.gene) ? ` · Gene distance ${fmt(point.gene)}` : '';
+    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)}${geneDistance}${identity}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${normalized}${score}`;
   }
 
   function render() {
     const model = modelFor(entry(), ranks.value, payload.ranks, focus.value, metric.value,
                            taxon.value, el('xmax').valueAsNumber, el('fit').checked);
     shown = svgFor(model);
+    el('fit').disabled = !model.fit;
     el('plot').innerHTML = shown.svg;
     const info = model.fit ? `${model.fit.count} used for fit · Slope ${fmt(model.fit.slope)}` : 'The fit needs at least three references with positive host distances.';
     const references = model.entry.points.filter(p => p.tip !== model.entry.query);

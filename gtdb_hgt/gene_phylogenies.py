@@ -134,7 +134,7 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
         raise ValueError("No query FASTA IDs match the ORF IDs from the run")
     candidates = candidate_hits(db_path, (orf for orf in labels if orf in query), tip_by_genome,
                                 query_tip, query_genus, distance, coverage, 3 * max_refs)
-    wanted = {hit["subject"] for rows in candidates.values() if len(rows) >= 3 for hit in rows}
+    wanted = {hit["subject"] for rows in candidates.values() for hit in rows}
     proteins = read_fasta(reference_faa, wanted) if wanted else {}
     if wanted and not proteins:
         raise ValueError("Reference FASTA IDs do not match the search. Use the encoded proteins.faa from build-db")
@@ -157,18 +157,32 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
 
         def build(orf):
             rows = candidates.get(orf, [])
-            missing_fasta = sum(row["subject"] not in proteins for row in rows) if len(rows) >= 3 else 0
-            refs = select_refs([row for row in rows if row["subject"] in proteins and
-                                (cached_rbh or reverse.get(row["subject"]) == orf)],
-                               query_genus, distance, max_refs)
+            matches = [row for row in rows if cached_rbh or reverse.get(row["subject"]) == orf]
+            missing_fasta = sum(row["subject"] not in proteins for row in rows)
+            refs = select_refs([row for row in matches if row["subject"] in proteins], query_genus, distance, max_refs)
             status = dict(orf_id=orf, gene=labels[orf].get("gene", ""), candidate_refs=len(rows),
-                          missing_reference_sequences=missing_fasta, retained_refs=len(refs))
-            if orf not in query or len(refs) < 3:
-                status["status"] = "no_query_sequence" if orf not in query else "insufficient_references"
-                return status
+                          missing_reference_sequences=missing_fasta, retained_refs=len(refs), blastp_refs=0)
             folder = trees / orf
             if folder.parent != trees or folder == trees or orf in (".", ".."):
                 raise ValueError(f"ORF ID is not usable as a directory name: {orf}")
+
+            def save_tips(plot_refs):
+                folder.mkdir(exist_ok=True)
+                tips = [dict(tip_id=query_tip, gtdb_taxonomy=_lineage_text(query_tax), role="query", bitscore="", pident="")]
+                tips += [dict(tip_id=r["tip"], gtdb_taxonomy=_lineage_text(r["tax"]), role="",
+                              bitscore=r["bits"], pident=r["pident"]) for r in plot_refs]
+                tsv_write(folder / "tips.tsv", tips)
+                status["blastp_refs"] = sum(r["pident"] is not None for r in plot_refs)
+
+            def save_blastp():
+                plot_refs = [row for row in matches if row["pident"] is not None]
+                if plot_refs:
+                    save_tips(select_refs(plot_refs, query_genus, distance, max_refs))
+
+            if orf not in query or len(refs) < 2:
+                status["status"] = "no_query_sequence" if orf not in query else "insufficient_references"
+                save_blastp()
+                return status
             with TemporaryDirectory(dir=scratch) as work_dir:
                 work = Path(work_dir)
                 input_faa = work / "input.faa"
@@ -191,13 +205,11 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
                     folder.mkdir()
                     log.replace(folder / "tree.log")
                     status["status"] = "tree_failed"
+                    save_blastp()
                     return status
                 folder.mkdir()
                 gene_tree.replace(folder / "gene.nwk")
-            tips = [dict(tip_id=query_tip, gtdb_taxonomy=_lineage_text(query_tax), role="query", bitscore="", pident="")]
-            tips += [dict(tip_id=r["tip"], gtdb_taxonomy=_lineage_text(r["tax"]), role="",
-                          bitscore=r["bits"], pident=r["pident"]) for r in refs]
-            tsv_write(folder / "tips.tsv", tips)
+            save_tips(refs)
             status["status"] = "plotted"
             return status
 
@@ -209,11 +221,13 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
                     print(f"Processed {count:,}/{len(labels):,} ORFs", flush=True)
     tsv_write(out / "orf_status.tsv", statuses)
     built = [row["orf_id"] for row in statuses if row["status"] == "plotted"]
+    plotted = [row["orf_id"] for row in statuses if row["status"] == "plotted" or row["blastp_refs"]]
     dump_json(out / "phylogeny_run.json", dict(query_tip=query_tip, input_orfs=len(labels), built_orfs=len(built),
+                                              plotted_orfs=len(plotted), min_tree_refs=2,
                                               max_refs=max_refs, coverage=coverage, evalue=manifest["parameters"]["evalue"],
                                               host_tree=str(host_path.resolve()), reference_fasta=str(reference_faa.resolve()),
                                               query_fasta=str(query_faa.resolve()), run_dir=str(run_dir.resolve())))
-    return trees, built
+    return trees, plotted
 
 
 def _lineage_text(tax):
