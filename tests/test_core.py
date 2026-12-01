@@ -165,22 +165,23 @@ class ScoringTests(unittest.TestCase):
                 self.assertEqual("rbh_50pct_fallback" in q2["flags"], called)
                 self.assertEqual(q2["inheritance_call"], "vertical_compatible" if called else "unresolved")
                 self.assertEqual("orthology_low_coverage" in q2["flags"], called)
+                self.assertEqual(q2["orthologous_support"], "best_close_hit" if called else "")
                 self.assertEqual(q2["orf_score"], "")
                 self.assertEqual(q2["eligible_for_window"], "False")
 
-    def test_partial_orthology_checks_each_close_hit_against_all_outside_hits(self):
+    def test_partial_orthology_compares_only_the_best_close_hit(self):
         first = dict(bitscore=424, qcov=.506, scov=.5, pident=94.)
-        second = dict(bitscore=407, qcov=.504, scov=.505, pident=90.8)
+        second = dict(bitscore=340, qcov=.504, scov=.505, pident=75.)
         self.assertEqual(orthologous_support([first, second], 354, "close", 456, .5), "")
         self.assertEqual(orthologous_support([first, second], 354, "close", 456, .5, low_coverage=True),
-                         "two_close_hits")
+                         "best_close_hit")
         self.assertEqual(orthologous_support([first], 354, "close", 456, .5, low_coverage=True),
-                         "single_close_hit")
-        for weakest, best_outside, top in ((dict(second, pident=79.), 354, "close"),
-                                           (dict(second, scov=.49), 354, "close"),
-                                           (second, 399, "close"), (second, 424, "tied")):
-            with self.subTest(weakest=weakest, best_outside=best_outside, top=top):
-                self.assertEqual(orthologous_support([first, weakest], best_outside, top, 456, .5,
+                         "best_close_hit")
+        for strongest, best_outside, top in ((dict(first, pident=79.), 354, "close"),
+                                            (dict(first, scov=.49), 354, "close"),
+                                            (first, 417, "close"), (first, 424, "tied")):
+            with self.subTest(strongest=strongest, best_outside=best_outside, top=top):
+                self.assertEqual(orthologous_support([strongest, second], best_outside, top, 456, .5,
                                                      low_coverage=True), "")
 
     def test_sparse_distal_hits_can_support_an_orthologous_call(self):
@@ -238,24 +239,24 @@ class ScoringTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(inheritance_call({**good, **changes}, .15, 3), "unresolved")
 
-    def test_single_close_hit_can_support_orthology_without_hgt_support(self):
+    def test_best_close_hit_can_support_orthology_without_hgt_support(self):
         close = dict(bitscore=450, qcov=1, scov=1, pident=95)
         far = dict(bitscore=400, qcov=1, scov=1, pident=85)
         for near, outside, top_group, expected in (
-                ([close], None, "close", "single_close_hit"),
-                ([close], 400, "close", "single_close_hit"),
+                ([close], None, "close", "best_close_hit"),
+                ([close], 400, "close", "best_close_hit"),
                 ([close], 440, "close", ""),
                 ([close], 450, "tied", ""),
                 ([dict(close, pident=30)], None, "close", ""),
-                ([close, far], 420, "close", ""),
-                ([close, far], 380, "close", "two_close_hits")):
+                ([close, far], 420, "close", "best_close_hit"),
+                ([close, far], 380, "close", "best_close_hit")):
             with self.subTest(near=near, outside=outside):
                 self.assertEqual(orthologous_support(near, outside, top_group, 500, .5), expected)
-        sparse = dict(close_hit_species=1, eligible_for_orf_call=False, orf_score=None,
-                      orthologous_support="single_close_hit")
-        self.assertEqual(inheritance_call(sparse, .15, 3), "vertical_compatible")
+        sparse = dict(close_hit_species=1, eligible_for_orf_call=False, orf_score=None)
+        for support in ("best_close_hit", "single_close_hit", "two_close_hits"):
+            self.assertEqual(inheritance_call(dict(sparse, orthologous_support=support), .15, 3), "vertical_compatible")
         scored = dict(close_hit_species=3, eligible_for_orf_call=True, orf_score=.20,
-                      orthologous_support="two_close_hits")
+                      orthologous_support="best_close_hit")
         self.assertEqual(inheritance_call(scored, .15, 3), "hgt_candidate")
 
     def test_disk_and_memory_aggregation_agree(self):

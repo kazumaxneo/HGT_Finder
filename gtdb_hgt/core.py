@@ -142,21 +142,21 @@ def adaptive_hit_count(species_count):
 
 
 def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality, *, low_coverage=False):
-    """Use one or two close species as additional support for a vertical call."""
+    """Use the strongest close hit as additional support for a vertical call."""
     if top_group != "close" or not close_hits or not self_bitscore or self_bitscore <= 0:
         return ""
-    selected = nlargest(2, close_hits, key=lambda hit: (hit["bitscore"], hit.get("qcov", 0),
-                                                       hit.get("scov", 0), hit.get("sseqid", "")))
+    top = best_bit_hit(close_hits)
     if low_coverage:
-        if any((hit.get("pident") or 0) < ORTHOLOGOUS_FALLBACK_MIN_IDENTITY or
-               min(hit.get("qcov") or 0, hit.get("scov") or 0) < .5 for hit in selected):
+        if ((top.get("pident") or 0) < ORTHOLOGOUS_FALLBACK_MIN_IDENTITY or
+                min(top.get("qcov") or 0, top.get("scov") or 0) < .5):
             return ""
-    elif min_hit_quality and any(q is None or q < min_hit_quality for q in map(hit_quality, selected)):
+    elif min_hit_quality:
+        quality = hit_quality(top)
+        if quality is None or quality < min_hit_quality:
+            return ""
+    if best_distal is not None and (top["bitscore"] - best_distal) / self_bitscore <= ORTHOLOGOUS_MARGIN:
         return ""
-    weakest = selected[-1]["bitscore"]
-    if best_distal is not None and (weakest - best_distal) / self_bitscore <= ORTHOLOGOUS_MARGIN:
-        return ""
-    return "single_close_hit" if len(selected) == 1 else "two_close_hits"
+    return "best_close_hit"
 
 
 def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
@@ -337,7 +337,7 @@ def inheritance_call(row, threshold, min_close_species):
             return "hgt_candidate"
         if score <= 0 and row.get("top_hit_group") == "close":
             return "vertical_compatible"
-    if row.get("orthologous_support") in ("single_close_hit", "two_close_hits"):
+    if row.get("orthologous_support") in ("best_close_hit", "single_close_hit", "two_close_hits"):
         return "vertical_compatible"
     if row.get("hgt_support") == "limited":
         return "hgt_candidate"

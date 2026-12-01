@@ -73,6 +73,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                      .replace("orthology_low_coverage", "Orthology supported by partial alignments"))
                 if r.get("orthologous_support") == "single_close_hit":
                     v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
+                if r.get("orthologous_support") == "best_close_hit":
+                    v = "; ".join(filter(None, (v, "Orthology supported by top close hit")))
                 if r.get("hgt_support") == "limited" and r.get("top_hit_normalized_bitscore") is not None:
                     best = float(r["top_hit_normalized_bitscore"])
                     v = "; ".join(filter(None, (v, f"Best outside RBH / query self {best:.3f}")))
@@ -127,8 +129,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             if identity_floor is not None:
                 hit_criteria += (
                     "<p><strong>Orthologous (low coverage)</strong> marks vertical-compatible evidence from partial "
-                    "alignments. The best hit must be close. The only available close hit or the two best close hits "
-                    f"must have at least {identity_floor:g}% amino acid identity, and each must beat the best outside hit "
+                    "alignments. The strongest hit overall must be close, "
+                    f"have at least {identity_floor:g}% amino acid identity, and beat the best outside hit "
                     f"by more than {ORTHOLOGOUS_MARGIN:g} after normalization when an outside hit exists. "
                     "This label describes the aligned region. ORF and region scores use the standard quality rule.</p>"
                 )
@@ -167,13 +169,13 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         )
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. An ORF can qualify through
-its score or through support from strong close hits.</li>
+its score or through support from the strongest close hit.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The standard call uses a positive ORF score of at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
 <p>The standard HGT call requires quality checks and hits in at least {min_close} close reference species. For additional Orthologous
-calls, the best hit must be close. The one available close hit or the two best close hits must pass the quality filter
-and each must exceed the strongest outside hit by more than {ORTHOLOGOUS_MARGIN:g} after normalization, when an
-outside hit is present. The Flags column notes single-hit support.</p>
+calls, the strongest hit overall must be close and pass the quality filter. When an outside hit is present, the normalized
+score of the best close hit must exceed the strongest outside hit by more than {ORTHOLOGOUS_MARGIN:g}.
+The Flags column notes support from the best close hit.</p>
 <p>{hit_columns[0]} and {hit_columns[1]} count distinct species across all retained hits.</p>
 <p>The distal taxon support threshold applies to the standard HGT call. If no distal taxon reaches that threshold, the strongest
 distal hit can still be used for an Orthologous call when it scores at or below the close median and the best
