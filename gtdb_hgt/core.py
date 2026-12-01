@@ -115,6 +115,7 @@ SCORE_DEFINITIONS = {
     "all-hits": "best-supported distal taxon species median minus close species median, both of self-normalized bit scores",
 }
 DISTAL_SCORE_METHODS = ("top-hit", "median")
+ORTHOLOGOUS_MARGIN = 0.02
 
 
 def score_definition(score_method, distal_score_method):
@@ -136,6 +137,20 @@ def adaptive_hit_count(species_count):
     half = (species_count + 1) // 2
     upper_limit = max(5, 1 + math.isqrt(species_count - 1))
     return max(2, min(half, upper_limit))
+
+
+def orthologous_support(close_hits, best_distal, top_group, self_bitscore, min_hit_quality):
+    """Use one or two close species as additional support for a vertical call."""
+    if top_group != "close" or not close_hits or not self_bitscore or self_bitscore <= 0:
+        return ""
+    selected = nlargest(2, close_hits, key=lambda hit: (hit["bitscore"], hit.get("qcov", 0),
+                                                       hit.get("scov", 0), hit.get("sseqid", "")))
+    if min_hit_quality and any(q is None or q < min_hit_quality for q in map(hit_quality, selected)):
+        return ""
+    weakest = selected[-1]["bitscore"]
+    if best_distal is not None and (weakest - best_distal) / self_bitscore <= ORTHOLOGOUS_MARGIN:
+        return ""
+    return "single_close_hit" if len(selected) == 1 else "two_close_hits"
 
 
 def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
@@ -170,10 +185,12 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
             if h["group"] == "distal":
                 d[h["donor_key"]].append(h)
         group_scores = {}
+        best_distal = None
         for group, group_hits in d.items():
             values = [h["bitscore"] for h in group_hits]
             all_median = median(values)
             highest = max(values)
+            best_distal = highest if best_distal is None else max(best_distal, highest)
             if distal_top_hit:
                 n_used = int(len(values) >= min_donor_species)
                 group_scores[group] = (highest, n_used)
@@ -293,6 +310,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "top_hit_scov": top.get("scov") if top else None,
                        "top_hit_evalue": top.get("evalue") if top else None,
                        "top_hit_quality": top_quality, "donor_top_hit_quality": donor_quality,
+                       "orthologous_support": orthologous_support(c, best_distal, top_group, normalizer, min_hit_quality),
                        "min_hit_quality": min_hit_quality, "quality_status": quality_status,
                        "eligible_for_orf_call": eligible, "eligible_for_window": eligible and not sparse_distal,
                        "flags": ";".join(flags), "top_hit_group": top_group,
@@ -305,11 +323,12 @@ def inheritance_call(row, threshold, min_close_species):
     score = row.get("orf_score")
     close_hits = row.get("close_hit_species") or 0
     eligible = row.get("eligible_for_orf_call", row.get("eligible_for_window"))
-    if score is None or not eligible or close_hits < min_close_species:
-        return "unresolved"
-    if score > 0 and score >= threshold:
-        return "hgt_candidate"
-    if score <= 0 and row.get("top_hit_group") == "close":
+    if score is not None and eligible and close_hits >= min_close_species:
+        if score > 0 and score >= threshold:
+            return "hgt_candidate"
+        if score <= 0 and row.get("top_hit_group") == "close":
+            return "vertical_compatible"
+    if row.get("orthologous_support") in ("single_close_hit", "two_close_hits"):
         return "vertical_compatible"
     return "unresolved"
 

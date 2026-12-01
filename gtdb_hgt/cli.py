@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
-from .core import (DISTAL_SCORE_METHODS, SCORE_DEFINITIONS, collect_hits, inheritance_call,
+from .core import (DISTAL_SCORE_METHODS, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS, collect_hits, inheritance_call,
                    score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (DEFAULT_EVALUE, RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
@@ -403,6 +403,7 @@ def analyze(a, folder: Path):
     parameters["score_method"] = a.score_method
     parameters["distal_score"] = a.distal_score
     parameters["hit_mode"] = a.hit_mode
+    parameters["orthologous_margin"] = ORTHOLOGOUS_MARGIN
     if a.hit_mode == "rbh":
         parameters["rbh_coverage_fallback"] = a.rbh_coverage_fallback
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),

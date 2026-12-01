@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import __version__
-from .core import inheritance_call
+from .core import ORTHOLOGOUS_MARGIN, inheritance_call
 from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table
 
 
@@ -34,11 +34,17 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
     if adaptive:
+        fields[9] = "close_scored_species"
         headings[10] = "Close used / valid"
-        scored_species_fields["close_hit_species"] = "close_scored_species"
+        scored_species_fields["close_scored_species"] = "close_hit_species"
+    else:
+        del fields[9]
+        del headings[10]
     if adaptive or distal_top_hit:
-        headings[11] = "Distal used / valid"
-        scored_species_fields["donor_species"] = "donor_scored_species"
+        index = fields.index("donor_species")
+        fields[index] = "donor_scored_species"
+        headings[index + 1] = "Distal used / valid"
+        scored_species_fields["donor_scored_species"] = "donor_species"
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
     normalized = any("close_normalized_bitscore" in r for r in scores)
@@ -49,6 +55,11 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     if mobile:
         fields[3:3] = mobile_fields
         headings[4:4] = ("IS / transposon", "Phage evidence")
+    hit_columns = ("Same-genus hit species", "Other-genus hit species") if parameters["close_rank"] == "genus" else (
+        "Close-group hit species", "Outside-group hit species")
+    hit_position = 3 + len(mobile_fields)
+    fields[hit_position:hit_position] = ("close_hit_species", "distal_hit_species")
+    headings[hit_position + 1:hit_position + 1] = hit_columns
     predictions = {}
     for r in scores:
         values = []
@@ -56,11 +67,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             v = r.get(f)
             if f in mobile_fields:
                 v = v or "-"
-            if f == "flags" and v:
-                v = v.replace("rbh_50pct_fallback", "50% RBH fallback")
+            if f == "flags":
+                v = (v or "").replace("rbh_50pct_fallback", "50% RBH fallback")
+                if r.get("orthologous_support") == "single_close_hit":
+                    v = "; ".join(filter(None, (v, "Orthology supported by one close hit")))
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
-            if f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
-                display = f"{r[scored_species_fields[f]]} / {display}"
+            if f in scored_species_fields:
+                valid = r.get(scored_species_fields[f])
+                if valid is not None:
+                    display = str(valid) if v is None else f"{display} / {valid}"
             values.append(display)
         orf = r["orf_id"]
         links = []
@@ -125,10 +140,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     elif adaptive:
         median_criteria += "<p>Distal used / valid gives k / N for the selected candidate taxon.</p>"
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
-<li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
+<li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. An ORF can qualify through
+its score or through support from strong close hits.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>Both Orthologous and HGT require quality checks and hits in at least {min_close} close reference species.</p>
+<p>HGT requires quality checks and hits in at least {min_close} close reference species. For additional Orthologous
+calls, the best hit must be close. The one available close hit or the two best close hits must pass the quality filter
+and each must exceed the strongest outside hit by more than {ORTHOLOGOUS_MARGIN:g} after normalization, when an
+outside hit is present. The Flags column notes single-hit support.</p>
+<p>{hit_columns[0]} and {hit_columns[1]} count distinct species across all retained hits.</p>
 <p>The distal taxon support threshold applies to HGT. If no distal taxon reaches that threshold, the strongest
 distal hit can still be used for an Orthologous call when it scores at or below the close median and the best
 overall hit is close. These sparse-distal comparisons are excluded from HGT region scoring.</p>

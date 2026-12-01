@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gtdb_hgt.cli import main, parser, validate
-from gtdb_hgt.core import adaptive_hit_count, collect_hits, inheritance_call, score_genes, smooth_and_regions
+from gtdb_hgt.core import adaptive_hit_count, collect_hits, inheritance_call, orthologous_support, score_genes, smooth_and_regions
 from gtdb_hgt.io import lineage, read_taxonomy, tax_key
 from gtdb_hgt.storage import SpeciesHitStore
 
@@ -196,6 +196,26 @@ class ScoringTests(unittest.TestCase):
                         dict(eligible_for_window=False), dict(orf_score=None), dict(orf_score=.9, close_hit_species=0)):
             with self.subTest(changes=changes):
                 self.assertEqual(inheritance_call({**good, **changes}, .15, 3), "unresolved")
+
+    def test_single_close_hit_can_support_orthology_without_hgt_support(self):
+        close = dict(bitscore=450, qcov=1, scov=1, pident=95)
+        far = dict(bitscore=400, qcov=1, scov=1, pident=85)
+        for near, outside, top_group, expected in (
+                ([close], None, "close", "single_close_hit"),
+                ([close], 400, "close", "single_close_hit"),
+                ([close], 440, "close", ""),
+                ([close], 450, "tied", ""),
+                ([dict(close, pident=30)], None, "close", ""),
+                ([close, far], 420, "close", ""),
+                ([close, far], 380, "close", "two_close_hits")):
+            with self.subTest(near=near, outside=outside):
+                self.assertEqual(orthologous_support(near, outside, top_group, 500, .5), expected)
+        sparse = dict(close_hit_species=1, eligible_for_orf_call=False, orf_score=None,
+                      orthologous_support="single_close_hit")
+        self.assertEqual(inheritance_call(sparse, .15, 3), "vertical_compatible")
+        scored = dict(close_hit_species=3, eligible_for_orf_call=True, orf_score=.20,
+                      orthologous_support="two_close_hits")
+        self.assertEqual(inheritance_call(scored, .15, 3), "hgt_candidate")
 
     def test_disk_and_memory_aggregation_agree(self):
         with tempfile.TemporaryDirectory() as d:
