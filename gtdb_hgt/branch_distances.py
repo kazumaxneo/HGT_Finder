@@ -152,6 +152,7 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
             focus = min((p for p in points if p["tip"] != query), key=lambda p: (-p["pident"], p["tip"]))["tip"]
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
                  prediction=INHERITANCE_LABELS.get(label.get("inheritance_call"), "Unknown"),
+                 coverage_fallback="rbh_50pct_fallback" in (label.get("flags") or "").split(";"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, focus=focus, focus_source=focus_source, points=points,
                  host_tips=len(host_tips), gene_tips=len(gene_tips),

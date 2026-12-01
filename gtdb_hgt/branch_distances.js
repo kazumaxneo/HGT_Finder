@@ -180,7 +180,8 @@
     focus.replaceChildren();
     add(focus, 'None', '');
     const item = entry();
-    el('prediction').textContent = `Prediction · ${item.prediction || 'Unknown'}`;
+    const coverage = item.coverage_fallback ? ' · 50% RBH fallback' : '';
+    el('prediction').textContent = `Prediction · ${item.prediction || 'Unknown'}${coverage}`;
     const annotation = el('mobile-annotation');
     annotation.hidden = !(item.is_transposon || item.phage);
     annotation.textContent = `IS / transposon · ${item.is_transposon || 'None detected'} | Phage evidence · ${item.phage || 'None detected'}`;

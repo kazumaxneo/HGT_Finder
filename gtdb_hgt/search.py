@@ -13,7 +13,7 @@ from pathlib import Path
 from Bio import SeqIO
 
 from . import __version__
-from .io import BLAST_COLUMNS, canonical_accession, dump_json, open_text, read_taxonomy, write_taxonomy
+from .io import BLAST_COLUMNS, DEFAULT_EVALUE, canonical_accession, dump_json, open_text, read_taxonomy, write_taxonomy
 
 
 SENSITIVITY_MODES = ("faster", "fast", "default", "mid-sensitive", "sensitive",
@@ -108,7 +108,7 @@ def build_db(proteins: Path, taxonomy: Path, out: Path, diamond: str, threads: i
 
 
 def search(query: Path, db: Path, out: Path, diamond: str, threads: int,
-           evalue=1e-10, max_target_seqs=0, sensitivity="very-sensitive"):
+           evalue=DEFAULT_EVALUE, max_target_seqs=0, sensitivity="very-sensitive"):
     if sensitivity not in SENSITIVITY_MODES:
         raise ValueError(f"Unknown DIAMOND sensitivity: {sensitivity}")
     if out.exists():
@@ -132,8 +132,8 @@ def search(query: Path, db: Path, out: Path, diamond: str, threads: int,
     return manifest
 
 
-def search_self(query: Path, out: Path, diamond: str, threads: int, sensitivity: str):
+def search_self(query: Path, out: Path, diamond: str, threads: int, sensitivity: str, evalue: float = DEFAULT_EVALUE):
     prefix = out.parent / "self_database"
     execute([diamond, "makedb", "--in", str(query), "--db", str(prefix)], out.parent / "self_search.log")
     return search(query, prefix.with_suffix(".dmnd"), out, diamond, threads,
-                  evalue=1e-10, max_target_seqs=0, sensitivity=sensitivity)
+                  evalue=evalue, max_target_seqs=0, sensitivity=sensitivity)

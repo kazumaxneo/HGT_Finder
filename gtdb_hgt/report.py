@@ -56,6 +56,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             v = r.get(f)
             if f in mobile_fields:
                 v = v or "-"
+            if f == "flags" and v:
+                v = v.replace("rbh_50pct_fallback", "50% RBH fallback")
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
             if f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
                 display = f"{r[scored_species_fields[f]]} / {display}"
@@ -95,6 +97,11 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             f"{subject_cover:.0%} subject coverage. Each hit must return the original ORF as its unique best hit "
             "with at least 80% coverage of both proteins. All qualifying hits are available to scoring.</p>"
         )
+        if parameters.get("rbh_coverage_fallback"):
+            hit_criteria += (
+                "<p>ORFs with zero primary reciprocal best hits are checked again with at least 50% coverage of both "
+                "proteins in both directions. The Flags column marks these results as 50% RBH fallback.</p>"
+            )
     median_criteria = ""
     if adaptive:
         query_cover = parameters["min_query_cover"]
@@ -179,6 +186,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
             f'{mobile["genes_with_phage_evidence"]:,} genes have phage evidence. Region membership indicates genomic '
             f'context. The HGT score uses similarity evidence independently of these annotations.</p></details>'
         )
+    evalue_cutoff = f' | Search E-value cutoff · {parameters["evalue"]:g}' if "evalue" in parameters else ""
     genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
@@ -194,7 +202,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
 <div class="notice">Scores and predictions summarize similarity evidence. Candidate taxa identify reference matches. Evaluating transfer, donor identity, or gene absence requires additional evidence.</div>
 <p><strong>Reference database</strong> · ''' + label + '''</p>
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
-<p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + '''</p>
+<p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + evalue_cutoff + '''</p>
 ''' + summary + resources + '''
 <h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom to its sequence coordinates and 1 kb on either side. Select a column heading to sort.</p>''' + criteria + mobile_note + gene_table + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>

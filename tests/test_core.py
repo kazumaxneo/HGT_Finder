@@ -99,6 +99,49 @@ class ScoringTests(unittest.TestCase):
             rows, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt)
             self.assertEqual(rows[0]["top_hit_group"], "tied")
 
+    def test_fallback_only_retries_orfs_with_no_primary_rbh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            hits = root / "hits.tsv"
+            input_hits = [
+                ("q1", "c1::p1", 90, 360), ("q1", "c2::p1", 75, 370),
+                ("q2", "c1::p2", 90, 330), ("q2", "c2::p2", 75, 340),
+                ("q2", "c3::p2", 75, 335), ("q2", "d1::p2", 75, 280),
+            ]
+            hits.write_text("".join(f"{q}\t{s}\t100\t{end}\t0\t0\t1\t{end}\t1\t{end}\t1e-6\t{bits}\t100\t100\n"
+                                    for q, s, end, bits in input_hits))
+            (root / "tax.tsv").write_text("".join(f"{key}\t{';'.join(tax.values())}\n" for key, tax in self.taxa.items()))
+            (root / "genes.tsv").write_text("orf_id\tcontig\tstart\tend\nq1\tc\t1\t90\nq2\tc\t120\t210\n")
+            (root / "self.tsv").write_text("".join(f"{q}\t{q}\t100\t100\t0\t0\t1\t100\t1\t100\t0\t500\t100\t100\n"
+                                                 for q in ("q1", "q2")))
+            (root / "query.faa").write_text(">q1\nMK\n>q2\nMK\n")
+            (root / "proteins.faa").write_text("".join(f">{s}\nMK\n" for _, s, _, _ in input_hits))
+            args = ["analyze", "--hits", str(hits), "--genes", str(root / "genes.tsv"),
+                    "--self-hits", str(root / "self.tsv"), "--taxonomy", str(root / "tax.tsv"),
+                    "--query-genome", "self", "--query-faa", str(root / "query.faa"),
+                    "--reference-faa", str(root / "proteins.faa")]
+
+            def reverse(proteins, _query, _scratch, _out, _diamond, _jobs, coverage, evalue):
+                self.assertEqual(evalue, 1e-5)
+                if coverage == .8:
+                    self.assertEqual(set(proteins), {"c1::p1", "c1::p2"})
+                    return {"c1::p1": "q1"}
+                self.assertEqual(coverage, .5)
+                self.assertTrue(all(p.endswith("::p2") for p in proteins))
+                return {p: "q2" for p in proteins}
+
+            with patch("gtdb_hgt.rbh.reverse_best_hits", side_effect=reverse) as calls:
+                main([*args, "--out", str(root / "out")])
+                main([*args, "--out", str(root / "strict"), "--no-rbh-coverage-fallback"])
+            self.assertEqual(calls.call_count, 3)
+            for directory, called in (("out", True), ("strict", False)):
+                with (root / directory / "orf_scores.tsv").open() as handle:
+                    q1, q2 = list(csv.DictReader(handle, delimiter="\t"))
+                self.assertNotIn("rbh_50pct_fallback", q1["flags"])
+                self.assertEqual(q1["close_hit_species"], "1")
+                self.assertEqual("rbh_50pct_fallback" in q2["flags"], called)
+                self.assertEqual(q2["inheritance_call"], "vertical_compatible" if called else "unresolved")
+
     def test_sparse_distal_hits_can_support_an_orthologous_call(self):
         close = tax_key(self.qt, "genus")
         distal = tax_key(self.taxa["d1"], "genus")

@@ -13,6 +13,7 @@ RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
 PREFIXES = ("d__", "p__", "c__", "o__", "f__", "g__", "s__")
 BLAST_COLUMNS = ("qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
                  "qstart", "qend", "sstart", "send", "evalue", "bitscore", "qlen", "slen")
+DEFAULT_EVALUE = 1e-5
 
 
 def open_text(path: str | Path, mode: str = "rt") -> TextIO:

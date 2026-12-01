@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gtdb_hgt.cli import parser
-from gtdb_hgt.search import SENSITIVITY_MODES, search
+from gtdb_hgt.search import SENSITIVITY_MODES, search, search_self
 
 
 class SearchModeTests(unittest.TestCase):
@@ -17,12 +17,18 @@ class SearchModeTests(unittest.TestCase):
             with self.subTest(command=command):
                 args = parser().parse_args([command, *inputs, "--db", "db.dmnd", "--out", "output"])
                 self.assertEqual(args.sensitivity, "very-sensitive")
+                self.assertEqual(args.evalue, 1e-5)
         with tempfile.TemporaryDirectory() as d:
             output = Path(d) / "hits.tsv"
             with patch("gtdb_hgt.search.execute") as execute:
                 manifest = search(Path("q.faa"), Path("db.dmnd"), output, "diamond", 4)
             self.assertIn("--very-sensitive", execute.call_args.args[0])
             self.assertEqual(manifest["sensitivity"], "very-sensitive")
+            self.assertEqual(manifest["evalue"], 1e-5)
+            with patch("gtdb_hgt.search.execute") as execute:
+                search_self(Path("q.faa"), Path(d) / "self.tsv", "diamond", 4, "very-sensitive", 1e-7)
+            command = execute.call_args.args[0]
+            self.assertEqual(float(command[command.index("--evalue") + 1]), 1e-7)
 
     def test_cli_modes_and_command_provenance(self):
         with tempfile.TemporaryDirectory() as d:

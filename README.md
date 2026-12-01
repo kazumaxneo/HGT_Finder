@@ -89,7 +89,7 @@ HGT_Finder build-db \
 | 遠縁群の集計 `--donor-rank` | genus |
 | 検索件数上限 `--max-target-seqs` | 0（件数上限なし） |
 | DIAMOND感度 `--sensitivity` | very-sensitive |
-| E-value `--evalue` | 1e-10 |
+| E-value `--evalue` | 1e-5 |
 | 採点対象 `--hit-mode` | 相互ベストヒット（`rbh`） |
 | 遠縁群の採点 `--distal-score` | 最上位ヒット1種（`top-hit`） |
 | query／subject coverage | 順方向・逆方向とも各0.8以上 |
@@ -105,6 +105,10 @@ HGT_Finder build-db \
 | サンキーの僅差 `--sankey-margin` | 0.01（1%以下） |
 
 検索件数上限なしでも、感度・マスキング・有意性条件・DIAMONDの探索の制約は残ります。
+
+E-valueの既定値は `1e-5` です。`run` では順方向・逆方向・自己比較に同じ設定を使います。以前の `1e-10` で保存した検索結果に新しい閾値を適用する場合は、順方向検索もやり直してください。
+
+既定の相互ベストヒットモードでは、80%以上の条件を満たす相互ベストヒットが0件のORFだけ、順方向と逆方向の両方でクエリと参照それぞれのカバレッジを50%に下げて再評価します。この場合の `orf_scores.tsv` のフラグは `rbh_50pct_fallback` で、HTMLの **Flags** 列に **50% RBH fallback** と表示します。80%だけで比較するには `--no-rbh-coverage-fallback` を指定します。
 
 ## ORFスコアと領域候補
 

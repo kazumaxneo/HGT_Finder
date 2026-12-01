@@ -8,14 +8,16 @@ import math
 from pathlib import Path
 from statistics import median
 
-from .io import BLAST_COLUMNS, canonical_accession, open_text, tax_key
+from .io import BLAST_COLUMNS, DEFAULT_EVALUE, canonical_accession, open_text, tax_key
 from .quality import alignment_quality, best_bit_hit, hit_quality
 
 
-def blast_rows(path: Path):
+def blast_rows(path: Path, query_ids=None):
     with open_text(path) as f:
         for line_no, line in enumerate(f, 1):
             if not line.strip() or line.startswith("#"):
+                continue
+            if query_ids is not None and line.split("\t", 1)[0] not in query_ids:
                 continue
             parts = line.rstrip("\n").split("\t")
             if parts[0] == "qseqid":
@@ -47,8 +49,8 @@ def self_scores(path: Path) -> dict[str, float]:
 
 
 def collect_hits(path, taxa, query_tax, close_rank, donor_rank, exclude_rank,
-                 query_genome=None, subject_map=None, evalue=1e-10,
-                 min_query_cover=0.5, min_subject_cover=0.5, disk_store=None):
+                 query_genome=None, subject_map=None, evalue=DEFAULT_EVALUE,
+                 min_query_cover=0.5, min_subject_cover=0.5, disk_store=None, *, query_ids=None):
     """All eligible hits, collapsed to the best protein per GTDB species.
 
     Reference taxonomies must cover actual genomes in the search DB. No hit cap
@@ -66,7 +68,7 @@ def collect_hits(path, taxa, query_tax, close_rank, donor_rank, exclude_rank,
     counts = defaultdict(Counter)
     audit = Counter()
     query_genome = canonical_accession(query_genome) if query_genome else None
-    for row in blast_rows(path):
+    for row in blast_rows(path, query_ids):
         q, sid = row["qseqid"], row["sseqid"]
         counts[q]["raw_hits"] += 1
         audit["raw_hits"] += 1

@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
@@ -17,8 +18,8 @@ from .composition import composition_tracks
 from .core import (DISTAL_SCORE_METHODS, SCORE_DEFINITIONS, collect_hits, inheritance_call,
                    score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
-from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
-                 read_genes, read_subject_map, read_taxonomy, tsv_write)
+from .io import (DEFAULT_EVALUE, RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
+                 read_genes, read_subject_map, read_taxonomy, tax_key, tsv_write)
 from .mobile import annotate_mobile
 from .report import write_report
 from .rbh import retain_reciprocal_hits
@@ -65,7 +66,7 @@ def add_inference_options(p, *, required=False):
     p.add_argument("--reference-faa", type=Path, required=required, help="Encoded proteins.faa for RBH scoring or gene trees")
     p.add_argument("--tree-jobs", type=int, default=4, help="Maximum concurrent gene tree builds")
     p.add_argument("--tree-max-refs", type=int, default=48, help="Maximum reference species per gene tree")
-    p.add_argument("--tree-min-coverage", type=float, default=.8, help="Minimum query and reference span coverage")
+    p.add_argument("--tree-min-coverage", type=float, help="Override the scoring coverage for tree and distance plots")
     p.add_argument("--mafft", default="mafft", help="MAFFT executable")
     p.add_argument("--fasttree", default="FastTree", help="FastTree executable")
 
@@ -92,11 +93,13 @@ def add_analysis(p):
                    help="Score each supported distal taxon using its top hit (default) or a median")
     p.add_argument("--hit-mode", choices=("rbh", "forward"), default="rbh",
                    help="Score reciprocal best hits (default) or use the previous forward-only approach")
+    p.add_argument("--rbh-coverage-fallback", action=argparse.BooleanOptionalAction, default=True,
+                   help="Try 50%% query and subject coverage in both directions for ORFs with zero primary RBHs (default: on)")
     p.add_argument("--min-query-cover", type=float, help="Minimum query coverage (default 0.8 with RBH)")
     p.add_argument("--min-subject-cover", type=float, help="Minimum subject coverage (default 0.8 with RBH)")
     p.add_argument("--min-hit-quality", type=float, default=0.5,
                    help="WAAFLE-inspired protein quality floor: identity/100 * query coverage * subject coverage (default 0.5, provisional; 0 disables). Keeps comparison hits; weak evidence becomes NA.")
-    p.add_argument("--evalue", type=float, default=1e-10)
+    p.add_argument("--evalue", type=float, default=DEFAULT_EVALUE, help=f"Maximum E-value (default {DEFAULT_EVALUE:g})")
     p.add_argument("--window", type=int, default=5, help="Odd count of adjacent ORFs (default 5)")
     p.add_argument("--min-valid", type=int, default=3)
     p.add_argument("--max-gap-bp", type=int, default=10000)
@@ -145,7 +148,7 @@ def parser():
     scan.add_argument("--query-faa", required=True, type=Path)
     scan.add_argument("--db", required=True, type=Path)
     scan.add_argument("--out", required=True, type=Path)
-    scan.add_argument("--evalue", type=float, default=1e-10)
+    scan.add_argument("--evalue", type=float, default=DEFAULT_EVALUE, help=f"Maximum E-value (default {DEFAULT_EVALUE:g})")
     add_search(scan)
     ana = commands.add_parser("analyze", help="Analyze saved 14-column DIAMOND hits with query coordinates")
     ana.add_argument("--hits", required=True, type=Path)
@@ -223,7 +226,8 @@ def validate(a):
     if infer:
         if not a.host_tree.is_file():
             raise ValueError("--host-tree must be an existing Newick file")
-        if a.tree_jobs < 1 or a.tree_max_refs < 4 or not 0 < a.tree_min_coverage <= 1:
+        if (a.tree_jobs < 1 or a.tree_max_refs < 4 or
+                (a.tree_min_coverage is not None and not 0 < a.tree_min_coverage <= 1)):
             raise ValueError("Require positive --tree-jobs, --tree-max-refs >= 4 and coverage in (0, 1]")
     if hasattr(a, "distribution_max_taxa") and a.distribution_max_taxa < 1:
         raise ValueError("Distribution display limit must be positive")
@@ -283,6 +287,36 @@ def resolve_protein_inputs(a):
         raise ValueError("RBH scoring or tree inference needs --query-faa (translated ORFs)")
 
 
+def retain_fallback_hits(a, disk, counts, genes, taxa, query_tax, subject_map, folder):
+    primary_orfs = {orf for (orf,) in disk.db.execute("SELECT DISTINCT q FROM hits")}
+    missing = {g["orf_id"] for g in genes} - primary_orfs
+    coverage = .5
+    stats = dict(min_coverage=coverage, attempted_orfs=len(missing), orf_ids=[], reciprocal_species_hits=0)
+    if not missing:
+        return stats
+    print(f"Checking {len(missing):,} ORFs with no primary RBHs at {coverage:.0%} bidirectional coverage", flush=True)
+    with TemporaryDirectory(dir=folder) as temp:
+        scratch = Path(temp)
+        fallback = SpeciesHitStore(scratch / "fallback.sqlite", taxa, a.close_rank, a.donor_rank, query_tax)
+        try:
+            _, fallback_counts, _ = collect_hits(a.hits, taxa, query_tax, a.close_rank, a.donor_rank,
+                                                 a.self_exclude_rank, a.query_genome, subject_map, a.evalue,
+                                                 coverage, coverage, fallback, query_ids=missing)
+            stats.update(retain_reciprocal_hits(fallback.db, a.query_faa, a.reference_faa, scratch,
+                                               diamond=a.diamond, jobs=a.threads, coverage=coverage, evalue=a.evalue))
+            stats["orf_ids"] = [orf for (orf,) in fallback.db.execute("SELECT DISTINCT q FROM hits ORDER BY q")]
+            for orf in stats["orf_ids"]:
+                counts[orf] = fallback_counts[orf]
+                for hit in fallback.get(orf).values():
+                    disk.put(orf, tax_key(hit["tax"], "species"), hit)
+            disk.flush()
+        finally:
+            fallback.close()
+        if (scratch / "reverse_search.log").is_file():
+            shutil.copyfile(scratch / "reverse_search.log", folder / "fallback_reverse_search.log")
+    return stats
+
+
 def analyze(a, folder: Path):
     taxa = read_taxonomy(a.taxonomy)
     query_tax = lineage(a.query_taxonomy) if a.query_taxonomy else taxa.get(canonical_accession(a.query_genome))
@@ -320,6 +354,9 @@ def analyze(a, folder: Path):
     unlimited = provenance.get("max_target_seqs") == 0 or getattr(a, "assume_unlimited_hits", False)
     missing_policy = a.missing_close
     warnings = []
+    source_evalue = provenance.get("evalue")
+    if source_evalue is not None and source_evalue < a.evalue:
+        warnings.append(f"The saved forward search used E-value {source_evalue:g}. Rerun the forward search to recover hits up to {a.evalue:g}.")
     if a.hit_mode == "rbh" and provenance.get("max_target_seqs", 0) not in (None, 0):
         warnings.append("The input forward search already limited hits per query.")
     if not unlimited and missing_policy == "zero":
@@ -327,6 +364,7 @@ def analyze(a, folder: Path):
         warnings.append("Missing-close policy changed to NA: unlimited hit output was not verified.")
     disk = SpeciesHitStore(folder / "species_hits.sqlite", taxa, a.close_rank, a.donor_rank, query_tax)
     rbh_stats = None
+    fallback_orfs = set()
     try:
         best, counts, audit = collect_hits(a.hits, taxa, query_tax, a.close_rank, a.donor_rank,
                                          a.self_exclude_rank, a.query_genome, subject_map, a.evalue,
@@ -334,6 +372,10 @@ def analyze(a, folder: Path):
         if a.hit_mode == "rbh":
             rbh_stats = retain_reciprocal_hits(disk.db, a.query_faa, a.reference_faa, folder,
                                                diamond=a.diamond, jobs=a.threads, coverage=.8, evalue=a.evalue)
+            if a.rbh_coverage_fallback:
+                fallback = retain_fallback_hits(a, disk, counts, genes, taxa, query_tax, subject_map, folder)
+                rbh_stats["coverage_fallback"] = fallback
+                fallback_orfs = set(fallback["orf_ids"])
         scored, summaries = score_genes(genes, best, counts, selfs, taxa, query_tax,
                                        a.close_rank, a.donor_rank, a.self_exclude_rank, a.query_genome,
                                        a.min_close_species, a.min_donor_species, missing_policy, a.min_hit_quality,
@@ -349,6 +391,8 @@ def analyze(a, folder: Path):
                                          a.max_gap_bp, a.min_region_orfs, origin_spanning_orfs=origin_spanning_orfs)
     for row in scored:
         row["inheritance_call"] = inheritance_call(row, a.threshold, a.min_close_species)
+        if row["orf_id"] in fallback_orfs:
+            row["flags"] = ";".join(filter(None, (row["flags"], "rbh_50pct_fallback")))
     tsv_write(folder / "orf_scores.tsv", scored)
     region_fields = ["region_id", "contig", "start", "end", "n_orfs", "n_scored_orfs", "mean_window_score", "mean_raw_score", "donor_taxon", "donor_agreement", "orf_ids", "boundary_note"]
     tsv_write(folder / "regions.tsv", regions, region_fields)
@@ -359,6 +403,8 @@ def analyze(a, folder: Path):
     parameters["score_method"] = a.score_method
     parameters["distal_score"] = a.distal_score
     parameters["hit_mode"] = a.hit_mode
+    if a.hit_mode == "rbh":
+        parameters["rbh_coverage_fallback"] = a.rbh_coverage_fallback
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),
                 "database_label": a.database_label, "query_taxonomy": query_tax, "query_genome": a.query_genome,
                 "parameters": parameters, "warnings": warnings, "search": provenance,
@@ -539,7 +585,7 @@ def main(argv=None):
             a.hits, a.self_hits = a.out / "hits.tsv.gz", a.out / "self_hits.tsv"
             timed("reference_search", search, a.query_faa, a.db, a.hits, a.diamond, a.threads,
                   a.evalue, a.max_target_seqs, a.sensitivity)
-            timed("self_comparison", search_self, a.query_faa, a.self_hits, a.diamond, a.threads, a.sensitivity)
+            timed("self_comparison", search_self, a.query_faa, a.self_hits, a.diamond, a.threads, a.sensitivity, a.evalue)
             timed("scoring_and_reports", analyze, a, a.out)
             dump_json(a.out / "stage_timings.json",
                       {"clock": "time.perf_counter", "stages_seconds": stages,

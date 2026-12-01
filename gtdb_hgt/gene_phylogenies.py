@@ -53,7 +53,7 @@ def select_refs(rows, query_genus, distance, limit):
     return list(distinct.values())[:limit]
 
 
-def candidate_hits(db_path, orfs, tip_by_genome, query_tip, query_genus, distance, coverage, pool):
+def candidate_hits(db_path, orfs, tip_by_genome, query_tip, query_genus, distance, coverage, pool, *, coverage_by_orf=None):
     with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         required = {"hits": {"q", "genome", "subject", "bits", "qcov", "scov"},
                     "reference_taxonomy": {"genome", "accession", "taxonomy"}}
@@ -69,8 +69,9 @@ def candidate_hits(db_path, orfs, tip_by_genome, query_tip, query_genus, distanc
         candidates = {}
         for orf in orfs:
             rows = []
+            minimum = (coverage_by_orf or {}).get(orf, coverage)
             hits = db.execute(f"SELECT genome,subject,bits,{identity_column} FROM hits WHERE q=? AND qcov>=? AND scov>=?",
-                              (orf, coverage, coverage))
+                              (orf, minimum, minimum))
             for genome, subject, bits, pident in hits:
                 tip, tax = taxa[genome]
                 if tip and tip != query_tip:
@@ -106,11 +107,16 @@ def reverse_best_hits(proteins, query_faa, scratch, out, diamond, jobs, coverage
 
 
 def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, labels, *, query_tip=None,
-                           jobs=4, max_refs=48, coverage=.8, diamond="diamond", mafft="mafft", fasttree="FastTree"):
+                           jobs=4, max_refs=48, coverage=None, diamond="diamond", mafft="mafft", fasttree="FastTree"):
     db_path = run_dir / "species_hits.sqlite"
     if not db_path.is_file():
         raise ValueError(f"No species hit data at {db_path}")
     manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    rbh = manifest.get("rbh", {})
+    fallback = rbh.get("coverage_fallback", {})
+    fallback_orfs = set(fallback.get("orf_ids", ()))
+    coverage_by_orf = {orf: fallback["min_coverage"] for orf in fallback_orfs} if coverage is None else {}
+    coverage = .8 if coverage is None else coverage
     query_tax = manifest["query_taxonomy"]
     if not query_tip:
         query_tip = manifest.get("query_genome")
@@ -133,7 +139,8 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
     if not any(orf in query for orf in labels):
         raise ValueError("No query FASTA IDs match the ORF IDs from the run")
     candidates = candidate_hits(db_path, (orf for orf in labels if orf in query), tip_by_genome,
-                                query_tip, query_genus, distance, coverage, 3 * max_refs)
+                                query_tip, query_genus, distance, coverage, 3 * max_refs,
+                                coverage_by_orf=coverage_by_orf)
     wanted = {hit["subject"] for rows in candidates.values() for hit in rows}
     proteins = read_fasta(reference_faa, wanted) if wanted else {}
     if wanted and not proteins:
@@ -143,21 +150,35 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
     print(f"Preparing {len(labels):,} gene trees using up to {max_refs} references per gene", flush=True)
     with TemporaryDirectory(dir=out) as tmp:
         scratch = Path(tmp)
-        rbh = manifest.get("rbh", {})
-        cached_rbh = (rbh.get("reverse_min_coverage", -1) >= coverage
-                      and Path(rbh["query_faa"]).resolve() == query_faa.resolve()
-                      and Path(rbh["reference_faa"]).resolve() == reference_faa.resolve())
+        same_fastas = (rbh.get("query_faa") and rbh.get("reference_faa")
+                       and Path(rbh["query_faa"]).resolve() == query_faa.resolve()
+                       and Path(rbh["reference_faa"]).resolve() == reference_faa.resolve())
+        cached = set()
         reverse = {}
-        if cached_rbh:
+        verify = {}
+        for orf, rows in candidates.items():
+            required = coverage_by_orf.get(orf, coverage)
+            retained_coverage = fallback["min_coverage"] if orf in fallback_orfs else rbh.get("reverse_min_coverage", -1)
+            if same_fastas and retained_coverage >= required:
+                cached.add(orf)
+                continue
+            subjects = verify.setdefault(required, set())
+            subjects.update(row["subject"] for row in rows if row["subject"] in proteins)
+        if cached:
             print("Using reciprocal best hits from the scoring run", flush=True)
-        elif proteins:
-            reverse = reverse_best_hits(proteins, query_faa, scratch, out, diamond, jobs, coverage,
-                                        manifest["parameters"]["evalue"])
-            print(f"Reverse search retained {len(reverse):,} reference proteins", flush=True)
+        for required, subjects in sorted(verify.items()):
+            if not subjects:
+                continue
+            with TemporaryDirectory(dir=scratch) as search_dir:
+                reverse[required] = reverse_best_hits({sid: proteins[sid] for sid in subjects},
+                                                       query_faa, Path(search_dir), out, diamond, jobs, required,
+                                                       manifest["parameters"]["evalue"])
+            print(f"Reverse search at {required:.0%} coverage retained {len(reverse[required]):,} reference proteins", flush=True)
 
         def build(orf):
             rows = candidates.get(orf, [])
-            matches = [row for row in rows if cached_rbh or reverse.get(row["subject"]) == orf]
+            confirmed = reverse.get(coverage_by_orf.get(orf, coverage), {})
+            matches = [row for row in rows if orf in cached or confirmed.get(row["subject"]) == orf]
             missing_fasta = sum(row["subject"] not in proteins for row in rows)
             refs = select_refs([row for row in matches if row["subject"] in proteins], query_genus, distance, max_refs)
             status = dict(orf_id=orf, gene=labels[orf].get("gene", ""), candidate_refs=len(rows),
@@ -224,6 +245,7 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
     plotted = [row["orf_id"] for row in statuses if row["status"] == "plotted" or row["blastp_refs"]]
     dump_json(out / "phylogeny_run.json", dict(query_tip=query_tip, input_orfs=len(labels), built_orfs=len(built),
                                               plotted_orfs=len(plotted), min_tree_refs=2,
+                                              fallback_coverage=fallback.get("min_coverage") if coverage_by_orf else None,
                                               max_refs=max_refs, coverage=coverage, evalue=manifest["parameters"]["evalue"],
                                               host_tree=str(host_path.resolve()), reference_fasta=str(reference_faa.resolve()),
                                               query_fasta=str(query_faa.resolve()), run_dir=str(run_dir.resolve())))
