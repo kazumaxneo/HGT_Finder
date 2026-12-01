@@ -44,13 +44,17 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     mobile = manifest.get("mobile_annotations")
     if normalized:
         headings.append("Normalized bit score (close / distal)")
+    mobile_fields = ("is_transposon", "phage") if mobile else ()
     if mobile:
-        headings.extend(("IS / transposon", "Phage evidence"))
+        fields[3:3] = mobile_fields
+        headings[4:4] = ("IS / transposon", "Phage evidence")
     predictions = {}
     for r in scores:
         values = []
         for f in fields:
             v = r.get(f)
+            if f in mobile_fields:
+                v = v or "None detected"
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
             if f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
                 display = f"{r[scored_species_fields[f]]} / {display}"
@@ -72,8 +76,6 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         if normalized:
             bits = [r.get(key) for key in ("close_normalized_bitscore", "donor_normalized_bitscore")]
             values.append(" / ".join("NA" if value is None else f"{float(value):.3f}" for value in bits))
-        if mobile:
-            values.extend(r.get(key) or "None detected" for key in ("is_transposon", "phage"))
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
         zoom_columns = [1, 2] if r.get("gene") else [1]
