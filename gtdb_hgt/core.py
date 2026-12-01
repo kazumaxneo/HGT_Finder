@@ -109,8 +109,8 @@ def collect_hits(path, taxa, query_tax, close_rank, donor_rank, exclude_rank,
 
 
 SCORE_DEFINITIONS = {
-    "adaptive": "(best-supported distal taxon upper-hit median - close upper-hit median) / query self bit score",
-    "all-hits": "(best-supported distal taxon median bit score - close species median bit score) / query self bit score",
+    "adaptive": "best-supported distal taxon upper-hit median minus close upper-hit median, both of self-normalized bit scores",
+    "all-hits": "best-supported distal taxon species median minus close species median, both of self-normalized bit scores",
 }
 DISTAL_SCORE_METHODS = ("top-hit", "median")
 
@@ -118,8 +118,13 @@ DISTAL_SCORE_METHODS = ("top-hit", "median")
 def score_definition(score_method, distal_score_method):
     if distal_score_method == "median":
         return SCORE_DEFINITIONS[score_method]
-    close = "close upper-hit median" if score_method == "adaptive" else "close species median bit score"
-    return f"(highest bit score across supported distal taxa - {close}) / query self bit score"
+    close = "close upper-hit median" if score_method == "adaptive" else "close species median"
+    return f"highest self-normalized bit score across supported distal taxa minus self-normalized {close}"
+
+
+def normalize_bitscore(bitscore, self_bitscore):
+    """Scale a hit by the self alignment of its query protein."""
+    return bitscore / self_bitscore if bitscore is not None and self_bitscore and self_bitscore > 0 else None
 
 
 def adaptive_hit_count(species_count):
@@ -155,6 +160,7 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
     scored, summaries = [], []
     for gene in genes:
         q = gene["orf_id"]
+        normalizer = selfs.get(q)
         hits = list(best.get(q, {}).values())
         c = [h for h in hits if h["group"] == "close"]
         d = defaultdict(list)
@@ -187,7 +193,12 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                               "min_bitscore": min(values), "max_bitscore": max(values)})
         # Keep the best unsupported bin visible for auditing sparse references.
         supported = [key for key in d if len(d[key]) >= min_donor_species]
-        donor = max(supported or d, key=lambda key: (group_scores[key][0], len(d[key]), key), default=None)
+        def donor_order(key):
+            raw = group_scores[key][0]
+            scaled = normalize_bitscore(raw, normalizer)
+            return (scaled if scaled is not None else raw, raw, len(d[key]), key)
+
+        donor = max(supported or d, key=donor_order, default=None)
         dh = d[donor] if donor else []
         top = best_bit_hit(hits)
         top_group = top["group"] if top else ""
@@ -198,7 +209,8 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         distal_bitscore, donor_used = group_scores.get(donor, (None, 0))
         if not donor_used:
             distal_bitscore = None
-        normalizer = selfs.get(q)
+        close_normalized = normalize_bitscore(cb, normalizer)
+        distal_normalized = normalize_bitscore(distal_bitscore, normalizer)
         flags = []
         eligible = True
         if not normalizer or normalizer <= 0:
@@ -231,7 +243,9 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
         comparable = not (adaptive and c and not close_used) and not (
             (adaptive or distal_top_hit) and dh and not supported
         )
-        if normalizer and hits and comparable and (cb is not None or missing_close == "zero"):
+        if normalizer and normalizer > 0 and hits and comparable and (cb is not None or missing_close == "zero"):
+            # Both sides have the same divisor. Subtract the numerators first
+            # to avoid rounding twice at the decision threshold.
             score = ((distal_bitscore or 0.0) - (cb or 0.0)) / normalizer
             if abs(score) > 1:
                 flags.append("normalized_score_outside_unit_range")
@@ -260,6 +274,8 @@ def score_genes(genes, best, counts, selfs, taxa, query_tax, close_rank="genus",
                        "close_hit_species": len(c), "distal_hit_species": sum(len(h) for h in d.values()),
                        "close_scored_species": close_used, "donor_scored_species": donor_used,
                        "close_median_bitscore": cb, "donor_score_bitscore": distal_bitscore,
+                       "close_normalized_bitscore": close_normalized, "donor_normalized_bitscore": distal_normalized,
+                       "top_hit_normalized_bitscore": normalize_bitscore(top["bitscore"], normalizer) if top else None,
                        "donor_median_bitscore": None if distal_top_hit else distal_bitscore,
                        "donor_species": len(dh), "donor_taxon": ";".join(donor) if donor else "",
                        "donor_label": donor[-1] if donor else "", "raw_orf_score": raw_score, "orf_score": score,

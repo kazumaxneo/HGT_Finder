@@ -19,12 +19,27 @@ from .core import (DISTAL_SCORE_METHODS, SCORE_DEFINITIONS, collect_hits, inheri
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tsv_write)
+from .mobile import annotate_mobile
 from .report import write_report
 from .rbh import retain_reciprocal_hits
 from .search import SENSITIVITY_MODES, build_db, search, search_self
 from .storage import SpeciesHitStore
 from .sankey import assign_orfs_by_rank, DISPLAY_RANKS, attach_regions, write_sankey, replot_from_run
 from .distribution import plot_from_run as plot_distributions
+
+
+def add_mobile_options(p):
+    options = p.add_mutually_exclusive_group()
+    options.add_argument("--genomad-db", type=Path, help="Run ISEScan, MobileElementFinder and geNomad with this database")
+    options.add_argument("--mobile-tool-results", type=Path, help="Import predictions from a previous mobile annotation run's raw directory")
+    p.add_argument("--isescan", default="isescan.py", help="ISEScan executable")
+    p.add_argument("--mefinder", default="mefinder", help="MobileElementFinder executable")
+    p.add_argument("--genomad", default="genomad", help="geNomad executable")
+
+
+def annotate_from_args(a, source, genes, out):
+    return annotate_mobile(source, genes, out, threads=a.threads, isescan=a.isescan, mefinder=a.mefinder,
+                           genomad=a.genomad, genomad_db=a.genomad_db, tool_results=a.mobile_tool_results)
 
 
 def add_sankey_options(p):
@@ -57,6 +72,7 @@ def add_inference_options(p, *, required=False):
 
 def add_analysis(p):
     p.add_argument("--query-dna", type=Path, help="Query genome FASTA or GenBank for sequence composition tracks")
+    add_mobile_options(p)
     p.add_argument("--taxonomy", type=Path, required=True, help="GTDB taxonomy TSV/gz; actual genomes in the search DB")
     q = p.add_mutually_exclusive_group(required=True)
     q.add_argument("--query-taxonomy", help="Seven-rank GTDB lineage for the host genome")
@@ -112,6 +128,12 @@ def parser():
     prep = commands.add_parser("prepare", help="Extract translated ORFs and coordinates from GenBank")
     prep.add_argument("--genbank", required=True, type=Path)
     prep.add_argument("--out", required=True, type=Path)
+    mobile = commands.add_parser("annotate-mobile", help="Annotate IS, transposons and phage evidence on query ORFs")
+    mobile.add_argument("--query-dna", required=True, type=Path)
+    mobile.add_argument("--genes", required=True, type=Path)
+    mobile.add_argument("--out", required=True, type=Path)
+    mobile.add_argument("--threads", type=int, default=4)
+    add_mobile_options(mobile)
     build = commands.add_parser("build-db", help="Build encoded DIAMOND DB from per-genome protein FAA files")
     build.add_argument("--proteins", required=True, type=Path, help="Directory or tar archive of per-genome FAA files")
     build.add_argument("--taxonomy", required=True, type=Path)
@@ -276,6 +298,15 @@ def analyze(a, folder: Path):
         raise ValueError("No reference genomes after filtering")
     genes = read_genes(a.genes)
     dna_source = a.query_dna or getattr(a, "genbank", None)
+    mobile = None
+    if a.genomad_db or a.mobile_tool_results:
+        if not dna_source:
+            raise ValueError("Mobile-element annotation requires --query-dna or --genbank")
+        annotations, mobile = annotate_from_args(a, dna_source, genes, folder / "mobile")
+        for gene in genes:
+            gene.update(annotations[gene["orf_id"]])
+        for key in ("regions_tsv", "overlaps_tsv", "orfs_tsv"):
+            mobile[key] = "mobile/" + mobile[key]
     composition = composition_tracks(dna_source, genes) if dna_source else None
     origin_spanning_orfs = set((composition or {}).get("origin_spanning", {}))
     origin_spanning_orfs.update(g["orf_id"] for g in genes if g.get("origin_spanning") == "True")
@@ -342,6 +373,8 @@ def analyze(a, folder: Path):
                            "taxonomy_sha256": digest(a.taxonomy), "genes_sha256": digest(a.genes)}}
     if origin_spanning_orfs:
         manifest["linear_window_origin_crossing_orfs"] = sorted(origin_spanning_orfs)
+    if mobile:
+        manifest["mobile_annotations"] = mobile
     if rbh_stats is not None:
         manifest["rbh"] = {**rbh_stats, "query_faa": str(a.query_faa.resolve()),
                            "reference_faa": str(a.reference_faa.resolve())}
@@ -446,6 +479,10 @@ def main(argv=None):
             print(json.dumps(prepare_genbank(a.genbank, a.out)))
         elif a.command == "build-db":
             print(json.dumps(build_db(a.proteins, a.taxonomy, a.out, a.diamond, a.threads, a.database_label)))
+        elif a.command == "annotate-mobile":
+            fresh_output(a.out)
+            _, manifest = annotate_from_args(a, a.query_dna, read_genes(a.genes), a.out)
+            print(json.dumps(manifest["region_counts"], ensure_ascii=False))
         elif a.command == "search":
             print(json.dumps(search(a.query_faa, a.db, a.out, a.diamond, a.threads, a.evalue, a.max_target_seqs, a.sensitivity)))
         elif a.command == "analyze":

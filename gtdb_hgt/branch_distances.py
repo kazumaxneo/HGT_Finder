@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from Bio import Phylo
 
+from .core import normalize_bitscore
 from .gene_tree_view import gene_tree_layout, write_gene_tree
 from .io import RANKS, canonical_accession, digest, lineage
 from .report_table import INHERITANCE_LABELS, REPORT_PAGE_SIZE, TABLE_STYLE, paginated_table
@@ -124,24 +125,31 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
         host_cache[query] = distances_from_query(host, host_tips, query)
     x = host_cache[query]
     y = distances_from_query(gene, gene_tips, query)
+    label = labels.get(orf, {})
+    try:
+        self_bitscore = float(label.get("self_bitscore") or 0)
+    except ValueError:
+        self_bitscore = 0
+
     def tip_data(tip):
         genome, tax, bitscore, identity = metadata.get(tip, (tip, taxonomies.get(canonical_accession(tip), {}), None, None))
         return dict(tip=tip, genome=genome, taxonomy=[tax.get(rank, "") for rank in RANKS],
-                    bitscore=bitscore, pident=identity)
+                    bitscore=bitscore, pident=identity,
+                    normalized_bitscore=normalize_bitscore(bitscore, self_bitscore))
 
     points = [dict(tip_data(tip), host=x[tip], gene=y[tip]) for tip in sorted(shared)]
     focus_source = "manual" if focus is not None else "nearest_gene_distance"
     if focus is None:
         focus = nearest_gene_reference(points, query)
-    label = labels.get(orf, {})
     entry = dict(orf_id=orf, gene=label.get("gene", ""), product=label.get("product", ""),
+                 prediction=INHERITANCE_LABELS.get(label.get("inheritance_call"), "Unknown"),
+                 is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
                  query=query, focus=focus, focus_source=focus_source, points=points,
                  host_tips=len(host_tips), gene_tips=len(gene_tips),
                  host_sha256=host_hash, gene_sha256=digest(gene_path),
                  tips_sha256=digest(tip_path) if tip_path.is_file() else None)
-    if label.get("inheritance_call") == "hgt_candidate":
-        unplotted = {tip: tip_data(tip) for tip in sorted(gene_tips.keys() - shared)}
-        entry["tree_layout"] = gene_tree_layout(gene, unplotted)
+    unplotted = {tip: tip_data(tip) for tip in sorted(gene_tips.keys() - shared)}
+    entry["tree_layout"] = gene_tree_layout(gene, unplotted)
     return entry
 
 
@@ -205,12 +213,11 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             path = f"pages/{offset // ORFS_PER_PAGE + 1:03d}.html" if paged else "index.html"
             for index, entry in enumerate(entries, start=offset + 1):
                 orf = entry["orf_id"]
-                if labels.get(orf, {}).get("inheritance_call") == "hgt_candidate":
-                    tree_page = f"gene_trees/{index:05d}.html"
-                    tree_pages[orf] = tree_page
-                    entry["tree_page"] = ("../" if paged else "") + tree_page
-                    write_gene_tree(out / tree_page, find_gene_tree(folders[orf]), entry,
-                                    f"../{path}?orf={quote(orf, safe='')}")
+                tree_page = f"gene_trees/{index:05d}.html"
+                tree_pages[orf] = tree_page
+                entry["tree_page"] = ("../" if paged else "") + tree_page
+                write_gene_tree(out / tree_page, find_gene_tree(folders[orf]), entry,
+                                f"../{path}?orf={quote(orf, safe='')}")
             summary["shared_reference_tips"] += sum(len(entry["points"]) - 1 for entry in entries)
             if offset:
                 detail.write(',\n')
@@ -249,8 +256,8 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
         call = label.get("inheritance_call")
         grade = call if call in INHERITANCE_LABELS else "unresolved"
         links = [["Branch lengths", link]]
-        if grade == "hgt_candidate" and orf in (tree_pages or {}):
-            links.append(["Gene tree", tree_pages[orf]])
+        if orf in (tree_pages or {}):
+            links.append(["Gene tree", link + "#inline-tree"])
         rows.append(dict(id=orf, classification=grade, cells=[INHERITANCE_LABELS[grade], orf, gene or "—", product, ""],
                          links={4: links}))
     summary = f"{len(orfs):,} genes with branch-length plots"

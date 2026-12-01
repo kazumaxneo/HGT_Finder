@@ -226,6 +226,12 @@
     const latest = selected ? `${selected.gene || selected.orf_id} (${locus} bp) · ` : '';
     const range = wrapped ? `${int(from)}–${int(length)} + 1–${int(to)}` : `${int(from)}–${int(to)}`;
     el('view-location').textContent = `${latest}${view.contig}  ${range} bp`;
+    const status = el('selected-gene-status');
+    const unavailable = {insufficient_references: 'Too few retained references for a gene tree',
+      no_query_sequence: 'Query sequence unavailable for tree inference', tree_failed: 'Gene-tree inference failed'};
+    status.hidden = !selected;
+    status.textContent = selected
+      ? [`Prediction · ${selected.prediction}`, unavailable[selected.tree_status]].filter(Boolean).join(' · ') : '';
     if (size) el('window-summary').textContent = `${int(size)} bp window · ${int(size / 4)} bp step` +
         (dna?.gc != null ? ` · Contig GC ${number(dna.gc, 2)}%` : '');
     for (const element of trackElements) {

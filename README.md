@@ -109,11 +109,11 @@ HGT_Finder build-db \
 ## ORFスコアと領域候補
 
 1. 有意性・両配列のカバレッジ・自己除外の条件を通過したヒットをGTDB種ごとにまとめます。各種の最良タンパク質を全クエリタンパク質に逆検索し、元のORFが一意に最上位で、逆方向も両配列のカバレッジが80%以上のヒットを採点に使います。系統樹の参照数上限は作図時に適用します。
-2. 近縁群では、有効ヒット種数 `N` から `k = max(2, min(ceil(N/2), max(5, ceil(sqrt(N)))))` を求め、上位 `k` 種のbit scoreの中央値を計算します。遠縁群では、支持種数の条件を通過した分類群から最上位のbit scoreを採用します。
-3. `(遠縁側の最上位bit score − 近縁側の中央値) / ORFの自己比較bit score` をORFスコアとします。
+2. 各ヒットのビットスコアを、クエリタンパク質を自分自身と比較したビットスコアで割ります。近縁群では、有効ヒット種数 `N` から `k = max(2, min(ceil(N/2), max(5, ceil(sqrt(N)))))` を求め、上位 `k` 種の正規化値の中央値を計算します。遠縁群では、支持種数の条件を通過した分類群から正規化値の最上位を採用します。
+3. 遠縁側の正規化値から近縁側の正規化値を引いた値をORFスコアとします。
 4. 品質・支持条件を満たすORFの移動平均を計算し、閾値以上が連続した部分を候補領域として出力します。
 
-近縁3種が330・340・350、遠縁のある属の2種が430・450、自己比較が500なら、スコアは `(450−345)/500 = 0.21` です。レポートの **Close used / valid** に `2 / 3`、**Distal used / valid** に `1 / 2` と表示します。遠縁側の採点値は `donor_score_bitscore` で確認できます。
+近縁3種が330・340・350、遠縁のある属の2種が430・450、自己比較が500なら、近縁の上位2種の中央値は正規化後に0.690、遠縁側は0.900で、ORFスコアは0.210です。レポートの **Normalized bit score (close / distal)** に両方の正規化値、**Close used / valid** に `2 / 3`、**Distal used / valid** に `1 / 2` と表示します。同じORF内ではすべてのヒットの分母が共通です。
 
 `N` が10、25、100種の場合は、それぞれ上位5、5、10種を使います。`--distal-score median` を指定すると遠縁側にも中央値を使います。従来の順方向検索だけで採点する場合は `--hit-mode forward` を指定します。その場合の既定カバレッジは各60%です。`--score-method all-hits` では全ヒット中央値を使い、`--hit-mode forward` と併用した場合の既定カバレッジは各50%です。採点法のみを比較する場合は、両方の実行で `--min-query-cover` と `--min-subject-cover` に同じ値を指定してください。
 
@@ -211,13 +211,23 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 種ごとの保存済み最上位ヒットから、両配列のアラインメント区間が80%以上を覆う参照を選び、逆検索で元のORFが一意に最上位になるものを残します。各遺伝子について、近縁種・別属の高スコア参照・属の多様性を考慮して最大48種を選び、MAFFTとFastTreeで探索用のタンパク質系統樹を作ります。これらの樹は枝長の比較に使います。枝支持値を使う検証は別途行います。参照上限は `--tree-max-refs`、両配列のカバレッジは `--tree-min-coverage` で調整できます。
 
-`branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
+`branch_distances/index.html` に散布図、`orf_status.tsv` に全ORFの処理状況が出ます。各遺伝子のページに一次判定を表示し、利用可能な系統樹は判定を問わず散布図の下に掲載します。樹は別ページでも開くことができ、Newickもダウンロードできます。使える参照が3種未満のORFや、翻訳配列がないORFは理由を表に記録します。`run` と `analyze` では `gene_phylogenies/` 以下に作図結果を置きます。
 
 メインレポートと枝長比較の遺伝子一覧では、**Rows per page** から10・20・50・100・1,000件を選べます。初期表示は20件です。遺伝子名、ORF ID、注釈で全件を検索でき、**Previous**、**Next**、ページ番号で移動できます。
 
 両方の一覧で **Prediction** からHGT・Orthologous・Unknownを選んで絞り込めます。列見出しを押すと、絞り込んだ全行をその列で並べ替えます。同じ見出しをもう一度押すと順序を反転します。枝長比較の一覧には作図できた遺伝子が含まれ、判定は元のORFスコア表の `inheritance_call` を使います。
 
 HTMLレポートと各図の操作画面は英語です。メインレポートの左端の **Prediction** 列に一次判定を表示し、判定と遺伝子名の検索を組み合わせて絞り込めます。品質・支持条件を満たし、近縁ヒットが `--min-close-species` 以上の遺伝子では、正のORFスコアが `--threshold` 以上なら **HGT**、ORFスコアが0以下で近縁側の最高ビットスコアが遠縁側を上回る場合は **Orthologous** とします。**Orthologous** は垂直遺伝と整合するヒット分布を表します。その他は **Unknown** です。判定はORF単位で、領域の移動平均や枝長図の強調点とは別の値です。`orf_scores.tsv` でも `inheritance_call` として確認できます。
+
+### IS・トランスポゾン・ファージの注釈
+
+`run` または `analyze` に `--genomad-db` を指定すると、クエリゲノムに対してISEScan、MobileElementFinder、geNomadを実行します。GenBankを使わない場合は、元のゲノム配列を `--query-dna` で指定します。実行ファイルの場所は `--isescan`、`--mefinder`、`--genomad` で指定できます。geNomadのデータベースは `genomad download-database .` で取得できます。[ISEScan](https://github.com/xiezhq/ISEScan) · [MobileElementFinder](https://pypi.org/project/MobileElementFinder/) · [geNomad](https://portal.nersc.gov/genomad/quickstart.html)
+
+~~~sh
+HGT_Finder annotate-mobile --query-dna query.gbk --genes run/input/genes.tsv --genomad-db genomad_db --threads 8 --out mobile
+~~~
+
+単独実行した結果は `run` または `analyze` の `--mobile-tool-results mobile/raw` で、同じゲノムに対するレポートに取り込めます。座標は1始まりで両端を含み、各候補と50%以上重なるCDSにラベルを付けます。**IS / transposon** は予測されたISやトランスポゾンを示し、入力アノテーションのトランスポザーゼは別の表記で表示します。**Phage evidence** はプロファージ領域、ウイルスと分類されたコンティグ、またはウイルスの特徴を強く示すマーカーです。領域との重複はゲノム上の位置関係を示します。これらのラベルはORFスコアとは独立です。座標、根拠、全遺伝子のラベルをそれぞれ `mobile_regions.tsv`、`mobile_overlaps.tsv`、`orf_mobile_annotations.tsv` で確認できます。
 
 ### ゲノム座標・GC含量・2塩基組成
 

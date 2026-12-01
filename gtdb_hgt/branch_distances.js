@@ -142,7 +142,7 @@
 
   function pointsTsv(points, metric = 'gene') {
     const fields = ['tip', 'genome', 'taxonomy', 'host', 'gene', 'expected', 'residual', 'ratio', 'isQuery', 'isFocus',
-      'bitscore', 'pident', 'blastp_distance', 'y_axis', 'plotted_y'];
+      'bitscore', 'normalized_bitscore', 'pident', 'blastp_distance', 'y_axis', 'plotted_y'];
     const rows = points.map(point => {
       const row = {...point, taxonomy: point.taxonomy.join(';'), y_axis: metric, plotted_y: point.shown};
       return fields.map(field => row[field] ?? '').join('\t');
@@ -179,6 +179,10 @@
     focus.replaceChildren();
     add(focus, 'None', '');
     const item = entry();
+    el('prediction').textContent = `Prediction · ${item.prediction || 'Unknown'}`;
+    const annotation = el('mobile-annotation');
+    annotation.hidden = !(item.is_transposon || item.phage);
+    annotation.textContent = `IS / transposon · ${item.is_transposon || 'None detected'} | Phage evidence · ${item.phage || 'None detected'}`;
     for (const p of item.points.filter(p => p.tip !== item.query).sort((a,b) => a.host-b.host)) {
       const auto = isAutoFocus(item, p.tip) ? ' (automatic)' : '';
       add(focus, `${speciesName(p)} [${p.tip}]${auto}`, p.tip);
@@ -215,6 +219,8 @@
       ` · Fitted ${fmt(point.expected)} · Residual ${fmt(point.residual)}`;
     const ratio = point.isFocus && !aboveRange ? percentOfFit(point) : '';
     const score = !point.isQuery && Number.isFinite(point.bitscore) ? ` · Bit score ${fmt(point.bitscore)}` : '';
+    const normalized = !point.isQuery && Number.isFinite(point.normalized_bitscore)
+      ? ` · Bit score / query self ${fmt(point.normalized_bitscore)}` : '';
     const query = entry().points.find(p => p.tip === entry().query);
     const genus = taxonKey(point, 5), queryGenus = taxonKey(query, 5);
     const genusNote = !point.isQuery && genus && queryGenus
@@ -223,7 +229,7 @@
     const name = point.isQuery ? 'Query' : speciesName(point);
     const identity = point.blastp_distance === null ? '' :
       ` · BLASTP p-distance ${fmt(point.blastp_distance)} (${fmt(point.pident)}% identity)`;
-    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${identity}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${score}`;
+    el('details').textContent = `${role}${name} [${point.tip}]${genusNote} · Host distance ${fmt(point.host)} · Gene distance ${fmt(point.gene)}${identity}${fitted}${ratio ? ` (${ratio} of fitted distance)` : ''}${normalized}${score}`;
   }
 
   function render() {

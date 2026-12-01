@@ -101,10 +101,10 @@ class BranchDistanceTests(unittest.TestCase):
     def test_large_reports_link_to_each_gene_page(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            folder = self.fixture(base)
+            folder = self.fixture(base, scored=True)
             shutil.copytree(folder, folder.parent / "orf 2")
             out = base / "out"
-            labels = {"orf1": {"gene": "control", "inheritance_call": "vertical_compatible"},
+            labels = {"orf1": {"gene": "control", "inheritance_call": "vertical_compatible", "self_bitscore": "500"},
                       "orf 2": {"gene": "comparison", "inheritance_call": "hgt_candidate"}}
             with patch("gtdb_hgt.branch_distances.ORFS_PER_PAGE", 1):
                 result = plot_branch_distances(folder.parent, out, orfs=list(labels), labels=labels)
@@ -120,10 +120,15 @@ class BranchDistanceTests(unittest.TestCase):
             self.assertIn('href="../index.html"', (out / "pages/002.html").read_text(encoding="utf-8"))
             data = json.loads((out / "branch_distances.json").read_text(encoding="utf-8"))
             self.assertEqual([entry["orf_id"] for entry in data["entries"]], list(labels))
-            self.assertEqual(data["orf_tree_pages"], {"orf 2": "gene_trees/00002.html"})
-            self.assertIn('["Gene tree","gene_trees/00002.html"]', index)
-            self.assertNotIn("tree_page", data["entries"][0])
-            self.assertNotIn("tree_layout", data["entries"][0])
+            self.assertEqual(data["orf_tree_pages"], {"orf1": "gene_trees/00001.html", "orf 2": "gene_trees/00002.html"})
+            self.assertIn('["Gene tree","pages/002.html?orf=orf%202#inline-tree"]', index)
+            control = data["entries"][0]
+            self.assertEqual(control["prediction"], "Orthologous")
+            self.assertEqual(control["tree_layout"]["tips"], 6)
+            self.assertEqual(control["tree_page"], "../gene_trees/00001.html")
+            normalized = next(p for p in control["points"] if p["bitscore"] is not None)
+            self.assertEqual(normalized["normalized_bitscore"], normalized["bitscore"] / 500)
+            self.assertEqual(data["entries"][1]["prediction"], "HGT")
             self.assertEqual(data["entries"][1]["tree_page"], "../gene_trees/00002.html")
             layout = data["entries"][1]["tree_layout"]
             self.assertEqual(layout["tips"], 6)

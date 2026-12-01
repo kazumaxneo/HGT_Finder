@@ -59,6 +59,7 @@ def write_gene_tree(path, source, entry, back_href):
 a{{color:#175976}}h1{{margin-bottom:0}}p{{margin:.5em 0 1em}}#tree-plot{{overflow-x:auto}}</style>
 <main><p><a href="{html.escape(back_href, quote=True)}">Back to comparison</a></p>
 <h1>{name}</h1><p>{orf} · Gene tree · {layout["tips"]} tips</p>
+<p id="prediction"><strong>Prediction</strong> · {html.escape(entry.get("prediction", "Unknown"))}</p>
 <p><a href="{quote(newick.name)}" download>Download Newick</a></p>
 <label>Color by <select id="rank"></select></label>
 <p id="branch-key"></p><div id="tree-plot"></div></main>

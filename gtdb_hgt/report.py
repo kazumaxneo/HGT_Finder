@@ -1,4 +1,5 @@
 """Standalone local HTML: no CDN, remote assets, telemetry or uploads."""
+import csv
 import html
 import json
 from pathlib import Path
@@ -24,6 +25,11 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     distances = manifest.get("branch_distances", {})
     plotted_orfs = set(distances.get("orf_ids", []))
     tree_pages = distances.get("orf_tree_pages", {})
+    tree_status = {}
+    status_path = path.parent / distances["status_tsv"] if distances.get("status_tsv") else None
+    if status_path and status_path.is_file():
+        with status_path.open(encoding="utf-8", newline="") as handle:
+            tree_status = {row["orf_id"]: row.get("status", "") for row in csv.DictReader(handle, delimiter="\t")}
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
     if adaptive:
@@ -34,6 +40,13 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         scored_species_fields["donor_species"] = "donor_scored_species"
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
+    normalized = any("close_normalized_bitscore" in r for r in scores)
+    mobile = manifest.get("mobile_annotations")
+    if normalized:
+        headings.append("Normalized bit score (close / distal)")
+    if mobile:
+        headings.extend(("IS / transposon", "Phage evidence"))
+    predictions = {}
     for r in scores:
         values = []
         for f in fields:
@@ -53,8 +66,14 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             links.append(["Branch lengths", href + "?orf=" + encoded_orf])
         call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
         grade = call if call in INHERITANCE_LABELS else "unresolved"
-        if grade == "hgt_candidate" and orf in tree_pages:
-            links.append(["Gene tree", (Path(distances["index"]).parent / tree_pages[orf]).as_posix()])
+        predictions[orf] = INHERITANCE_LABELS[grade]
+        if orf in tree_pages and orf in plotted_orfs:
+            links.append(["Gene tree", href + "?orf=" + encoded_orf + "#inline-tree"])
+        if normalized:
+            bits = [r.get(key) for key in ("close_normalized_bitscore", "donor_normalized_bitscore")]
+            values.append(" / ".join("NA" if value is None else f"{float(value):.3f}" for value in bits))
+        if mobile:
+            values.extend(r.get(key) or "None detected" for key in ("is_transposon", "phage"))
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
         zoom_columns = [1, 2] if r.get("gene") else [1]
@@ -79,7 +98,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                             f"query and {subject_cover:.0%} subject coverage.</p>")
         median_criteria = (
             "<p>The close group is scored by the median of its top k "
-            "bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
+            "self-normalized bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
             "<p>Close used / valid gives k / N for the close group.</p>"
         )
         if not distal_top_hit:
@@ -87,7 +106,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     if distal_top_hit:
         min_donor = max(2 if adaptive else 1, parameters.get("min_donor_species", 2))
         median_criteria += (
-            f"<p>Each distal taxon with at least {min_donor} valid reference species is scored by its highest bit score. "
+            f"<p>Each distal taxon with at least {min_donor} valid reference species is scored by its highest self-normalized bit score. "
             "Distal used / valid shows the one scored hit and the number of valid species in the selected taxon.</p>"
         )
     elif adaptive:
@@ -96,12 +115,15 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>
 <li><strong>Unknown</strong> covers insufficient or inconclusive evidence.</li></ul>
-<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>{hit_criteria}{median_criteria}</details>'''
+<p>Both Orthologous and HGT require quality and support checks and hits in at least {min_close} close reference species.</p>
+<p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}</details>'''
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]
     origin_spanning = (composition or {}).get("origin_spanning", {})
     for row in compact:
+        row["prediction"] = predictions[row["orf_id"]]
+        row["tree_status"] = tree_status.get(row["orf_id"], "")
         if row["orf_id"] in chart_exclusions:
             row["chart_excluded"] = True
         if row["orf_id"] in origin_spanning:
@@ -122,6 +144,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         resource_links.append((distances["index"], link_label))
     if "status_tsv" in distances:
         resource_links.append((distances["status_tsv"], "Plot status for all ORFs (TSV)"))
+    if mobile:
+        resource_links.append((mobile["regions_tsv"], "Mobile-element regions (TSV)"))
+        resource_links.append((mobile["overlaps_tsv"], "Mobile-element evidence by gene (TSV)"))
+        resource_links.append((mobile["orfs_tsv"], "All mobile-element gene labels (TSV)"))
     resources = ""
     if resource_links:
         resources = '<p>' + ' · '.join(f'<a href="{html.escape(href, quote=True)}">{text}</a>'
@@ -133,6 +159,18 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         summary = (f'<p><strong>HGT candidates</strong> · {comparison["previous_hgt"]:,} → {comparison["updated_hgt"]:,}'
                    f' · {comparison["retained_hgt"]:,} retained · {comparison["removed_hgt"]:,} dropped'
                    f' · {comparison["new_hgt"]:,} newly selected</p>')
+    mobile_note = ""
+    if mobile:
+        minimum = mobile["minimum_cds_overlap"]
+        mobile_note = (
+            f'<details class="inheritance-criteria"><summary>Mobile-element annotation</summary>'
+            f'<p>ISEScan and MobileElementFinder annotate IS and transposons. geNomad identifies prophage regions, '
+            f'viral contigs and individual viral hallmark genes. A region or marker must overlap at least {minimum:.0%} '
+            f'of the CDS to appear in the table. “Transposase (input annotation)” comes from the supplied gene product.</p>'
+            f'<p>{mobile["genes_with_is_transposon"]:,} genes carry an IS or transposon label. '
+            f'{mobile["genes_with_phage_evidence"]:,} genes have phage evidence. Region membership indicates genomic '
+            f'context. The HGT score uses similarity evidence independently of these annotations.</p></details>'
+        )
     genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
@@ -150,7 +188,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
 <p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + '''</p>
 ''' + summary + resources + '''
-<h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom to its sequence coordinates and 1 kb on either side. Select a column heading to sort.</p>''' + criteria + gene_table + genome_view + '''
+<h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom to its sequence coordinates and 1 kb on either side. Select a column heading to sort.</p>''' + criteria + mobile_note + gene_table + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
 </html>'''
@@ -190,6 +228,7 @@ def genome_tracks_html(options, orfs, regions, parameters, composition, chart_ex
 <label>Start (bp) <input id="from" type="number" min="1"></label><label>End (bp) <input id="to" type="number" min="1"></label>
 <button id="draw" type="button">Show range</button><button id="reset" type="button">Full contig</button>{window}</div>
 <p id="view-location" aria-live="polite"></p><p id="window-summary"></p>
+<p id="selected-gene-status" aria-live="polite" hidden></p>
 <h3>Similarity screening score</h3>
 <div class="genome-track" data-genome-track="score"><canvas id="plot" aria-label="ORF scores by genome position"></canvas><span class="track-cursor" hidden></span></div>
 <p class="track-legend">Gray dots show ORF scores, the blue line shows the moving average, and the dashed orange line marks the region threshold. Shading marks candidate regions in orange and the selected gene in blue.</p>
