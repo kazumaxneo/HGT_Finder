@@ -41,6 +41,17 @@ const partial = modelFor({...withIdentity, points: withIdentity.points.map(p => 
 assert.equal(partial.fit, null);
 assert.ok(!partial.points.some(p => p.tip === 'B'));
 
+const queryOnly = modelFor({...entry, query_only: true, focus: null, points: [{...entry.points[0], gene: null}]},
+  'genus', ranks, '', 'blastp', '*', 0, true);
+const selfPlot = svgFor(queryOnly);
+assert.equal(queryOnly.fit, null);
+assert.equal(selfPlot.points.length, 1);
+assert.equal(selfPlot.points[0].host, 0);
+assert.equal(selfPlot.points[0].shown, 0);
+assert.equal(selfPlot.points[0].pident, 100);
+assert.match(selfPlot.svg, /Query only · No eligible reference hits/);
+assert.doesNotMatch(selfPlot.svg, /NaN|Infinity|stroke-dasharray/);
+
 const tree = {...entry, tree_layout: {height: 150, scale: null, unplotted_tips: {}, nodes: [
   {x: 25, y: 46, children: [1, 2]},
   {x: 100, y: 24, tip: 'Q'},

@@ -182,7 +182,7 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
             missing_fasta = sum(row["subject"] not in proteins for row in rows)
             refs = select_refs([row for row in matches if row["subject"] in proteins], query_genus, distance, max_refs)
             status = dict(orf_id=orf, gene=labels[orf].get("gene", ""), candidate_refs=len(rows),
-                          missing_reference_sequences=missing_fasta, retained_refs=len(refs), blastp_refs=0)
+                          missing_reference_sequences=missing_fasta, retained_refs=len(refs), blastp_refs=0, plot_type="")
             folder = trees / orf
             if folder.parent != trees or folder == trees or orf in (".", ".."):
                 raise ValueError(f"ORF ID is not usable as a directory name: {orf}")
@@ -197,8 +197,9 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
 
             def save_blastp():
                 plot_refs = [row for row in matches if row["pident"] is not None]
-                if plot_refs:
+                if orf in query:
                     save_tips(select_refs(plot_refs, query_genus, distance, max_refs))
+                    status["plot_type"] = "blastp" if plot_refs else "query_only"
 
             if orf not in query or len(refs) < 2:
                 status["status"] = "no_query_sequence" if orf not in query else "insufficient_references"
@@ -232,6 +233,7 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
                 gene_tree.replace(folder / "gene.nwk")
             save_tips(refs)
             status["status"] = "plotted"
+            status["plot_type"] = "gene_tree"
             return status
 
         with ThreadPoolExecutor(max_workers=jobs) as workers:
@@ -242,7 +244,7 @@ def infer_gene_phylogenies(run_dir, query_faa, reference_faa, host_path, out, la
                     print(f"Processed {count:,}/{len(labels):,} ORFs", flush=True)
     tsv_write(out / "orf_status.tsv", statuses)
     built = [row["orf_id"] for row in statuses if row["status"] == "plotted"]
-    plotted = [row["orf_id"] for row in statuses if row["status"] == "plotted" or row["blastp_refs"]]
+    plotted = [row["orf_id"] for row in statuses if row["plot_type"]]
     dump_json(out / "phylogeny_run.json", dict(query_tip=query_tip, input_orfs=len(labels), built_orfs=len(built),
                                               plotted_orfs=len(plotted), min_tree_refs=2,
                                               fallback_coverage=fallback.get("min_coverage") if coverage_by_orf else None,

@@ -38,7 +38,8 @@
     const fit = fitDistances(entry, focus, distance);
     const groups = new Map();
     const points = [];
-    const upper = xmax > 0 ? xmax : entry.points.reduce((bound, p) => Math.max(bound, p.host), .001) * 1.035;
+    const defaultUpper = entry.query_only ? 1 : entry.points.reduce((bound, p) => Math.max(bound, p.host), .001) * 1.035;
+    const upper = xmax > 0 ? xmax : defaultUpper;
     for (const point of entry.points) {
       const isQuery = point.tip === entry.query;
       const key = taxonKey(point, index);
@@ -75,11 +76,11 @@
     let high = displayed.reduce((bound, value) => Math.max(bound, value), baseline);
     const padding = Math.max(.001, (high - low) * .055);
     if (low < 0) low -= padding;
-    high = Math.min(ceiling, high + padding);
+    high = model.entry.query_only ? 1 : Math.min(ceiling, high + padding);
     const x = value => left + value / model.upper * (right - left);
     const y = value => bottom - (value - low) / (high - low) * (bottom - top);
     const visible = new Set(model.points.map(p => p.key));
-    const legend = [...model.groups.values()].filter(g => visible.has(g.key))
+    const legend = [...model.groups.values()].filter(g => visible.has(g.key) && !model.entry.query_only)
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)).slice(0, 12);
     if (focal && !legend.some(g => g.key === focal.key)) legend[11] = model.groups.get(focal.key);
     const height = 555 + Math.ceil(legend.length / 4) * 22;
@@ -87,7 +88,9 @@
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Host-tree distance versus ${escape(yLabels[model.metric])}"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
 <text x="${left}" y="26" font-size="18" font-weight="650">${escape(name)}</text>
 <text x="${left}" y="49" class="note" font-size="13">${escape(model.entry.orf_id)} · Color by ${escape(rankNames[model.rank].toLowerCase())}</text>`;
-    if (focal) {
+    if (model.entry.query_only) {
+      svg += `<text x="${left}" y="70" class="note" font-size="13">Query only · No eligible reference hits</text>`;
+    } else if (focal) {
       const taxon = speciesName(focal);
       const label = taxon.length > 54 ? `${taxon.slice(0, 53)}…` : taxon;
       const ratio = focalFitInRange ? percentOfFit(focal) : '';
@@ -191,7 +194,7 @@
     }
     focus.value = item.focus || '';
     const hasGeneDistance = item.points.some(p => p.tip !== item.query && Number.isFinite(p.gene));
-    const hasIdentity = item.points.some(p => p.tip !== item.query && blastpDistance(p, item.query) !== null);
+    const hasIdentity = item.query_only || item.points.some(p => p.tip !== item.query && blastpDistance(p, item.query) !== null);
     const canFitGeneDistance = hasGeneDistance && item.points.filter(p => p.tip !== item.query && Number.isFinite(p.gene)).length >= 4;
     for (const option of metric.options) {
       option.disabled = option.value === 'blastp' ? !hasIdentity :
@@ -199,9 +202,13 @@
     }
     blastpOption.textContent = hasIdentity ? 'BLASTP p-distance' : 'BLASTP p-distance (identity unavailable)';
     if (metric.selectedOptions[0]?.disabled) metric.value = hasGeneDistance ? 'gene' : 'blastp';
+    focus.disabled = Boolean(item.query_only);
+    taxon.disabled = Boolean(item.query_only);
     el('plot-heading').textContent = hasGeneDistance ? 'Branch-length comparison' : 'BLASTP distance comparison';
     el('tree-unavailable').hidden = hasGeneDistance;
-    el('focus-key').textContent = hasGeneDistance
+    el('focus-key').textContent = item.query_only
+      ? 'The open circle shows the query at host distance 0 and BLASTP p-distance 0.'
+      : hasGeneDistance
       ? 'The ring marks the closest reference in the gene tree. Select a point to change the highlighted reference.'
       : 'The ring marks the reference with the highest BLASTP identity. Select a point to change the highlighted reference.';
     el('xmax').value = '';
@@ -255,11 +262,12 @@
     const references = model.entry.points.filter(p => p.tip !== model.entry.query);
     const withoutIdentity = model.metric === 'blastp' ? references.filter(p => blastpDistance(p, model.entry.query) === null).length : 0;
     const missing = withoutIdentity ? ` · ${withoutIdentity} missing BLASTP identity` : '';
-    el('stats').textContent = `${references.length} references · ${shown.points.filter(p => !p.isQuery).length} shown · ${info}${missing}`;
+    el('stats').textContent = model.entry.query_only ? '0 eligible reference hits · Query only'
+      : `${references.length} references · ${shown.points.filter(p => !p.isQuery).length} shown · ${info}${missing}`;
     el('distance-key').hidden = model.metric !== 'blastp';
     const focal = shown.points.find(p => p.isFocus);
     el('details').textContent = focus.value && !focal ? 'The selected reference is outside the current view.' : 'Hover over a point to see its distances.';
-    detail(focal);
+    detail(model.entry.query_only ? shown.points.find(p => p.isQuery) : focal);
     renderTree(model.entry);
   }
 

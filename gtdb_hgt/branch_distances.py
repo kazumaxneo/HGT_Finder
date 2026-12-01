@@ -120,8 +120,9 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
         shared = {tip for tip in shared if tip == query or metadata[tip][3] is not None}
     if query not in shared:
         raise ValueError(f"{orf}: query tip {query!r} is missing from the host tree, gene tree or saved hits")
-    if len(shared) < 2:
+    if len(shared) < 2 and gene is not None:
         raise ValueError(f"{orf}: no reference tips can be plotted")
+    query_only = len(shared) == 1
     if focus is not None and (focus not in shared or focus == query):
         raise ValueError(f"{orf}: focal tip {focus!r} must be a shared reference tip")
     if query not in host_cache:
@@ -142,8 +143,8 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
                     normalized_bitscore=normalize_bitscore(bitscore, self_bitscore))
 
     points = [dict(tip_data(tip), host=x[tip], gene=y.get(tip)) for tip in sorted(shared)]
-    focus_source = "manual"
-    if focus is None:
+    focus_source = None if query_only else "manual"
+    if focus is None and not query_only:
         if gene is not None:
             focus_source = "nearest_gene_distance"
             focus = nearest_gene_reference(points, query)
@@ -154,7 +155,7 @@ def read_pair(folder, shared_host, query_tip, focus, taxonomies, labels):
                  prediction=INHERITANCE_LABELS.get(label.get("inheritance_call"), "Unknown"),
                  coverage_fallback="rbh_50pct_fallback" in (label.get("flags") or "").split(";"),
                  is_transposon=label.get("is_transposon", ""), phage=label.get("phage", ""),
-                 query=query, focus=focus, focus_source=focus_source, points=points,
+                 query=query, query_only=query_only, focus=focus, focus_source=focus_source, points=points,
                  host_tips=len(host_tips), gene_tips=len(gene_tips),
                  host_sha256=host_hash, gene_sha256=digest(gene_path) if gene_path else None,
                  tips_sha256=digest(tip_path) if tip_path.is_file() else None)
@@ -212,6 +213,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     summary = dict(orfs=len(selected), orf_ids=selected, shared_reference_tips=0)
     pages, tree_pages = {}, {}
     blastp_only = []
+    query_only = []
     status_link = ''
     if status_href:
         status_link = f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
@@ -225,7 +227,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             for index, entry in enumerate(entries, start=offset + 1):
                 orf = entry["orf_id"]
                 if "tree_layout" not in entry:
-                    blastp_only.append(orf)
+                    (query_only if entry["query_only"] else blastp_only).append(orf)
                     continue
                 tree_page = f"gene_trees/{index:05d}.html"
                 tree_pages[orf] = tree_page
@@ -246,6 +248,8 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             summary["orf_tree_pages"] = tree_pages
         if blastp_only:
             summary["blastp_only_orf_ids"] = blastp_only
+        if query_only:
+            summary["query_only_orf_ids"] = query_only
         detail.write('],\n' + json.dumps(summary, ensure_ascii=False)[1:] + '\n')
     if paged:
         write_plot_index(out / "index.html", selected, pages, labels, status_href, input_orfs,

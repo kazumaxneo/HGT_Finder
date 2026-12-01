@@ -57,15 +57,20 @@ class GenePhylogenyTests(unittest.TestCase):
             self.assertEqual(statuses, {"orf1": "plotted", "orf2": "insufficient_references", "orf3": "no_query_sequence",
                                        "orf4": "insufficient_references", "orf5": "plotted"})
             payload = json.loads((out / "branch_distances/branch_distances.json").read_text(encoding="utf-8"))
-            self.assertEqual(payload["orf_ids"], ["orf1", "orf4", "orf5"])
+            self.assertEqual(payload["orf_ids"], ["orf1", "orf2", "orf4", "orf5"])
             self.assertEqual(payload["blastp_only_orf_ids"], ["orf4"])
-            self.assertEqual(payload["entries"][0]["focus"], "A")
-            self.assertEqual([p["pident"] for p in payload["entries"][0]["points"] if p["tip"] != "Q"], [90, 90, 90])
-            self.assertNotIn("tree_layout", payload["entries"][1])
+            self.assertEqual(payload["query_only_orf_ids"], ["orf2"])
+            entries = {e["orf_id"]: e for e in payload["entries"]}
+            self.assertEqual(entries["orf1"]["focus"], "A")
+            self.assertEqual([p["pident"] for p in entries["orf1"]["points"] if p["tip"] != "Q"], [90, 90, 90])
+            self.assertTrue(entries["orf2"]["query_only"])
+            self.assertEqual([(p["tip"], p["host"], p["gene"]) for p in entries["orf2"]["points"]], [("Q", 0, None)])
+            self.assertNotIn("orf2", payload["orf_tree_pages"])
+            self.assertNotIn("tree_layout", entries["orf4"])
             self.assertNotIn("orf4", payload["orf_tree_pages"])
-            self.assertEqual(payload["entries"][1]["focus_source"], "nearest_blastp_distance")
-            self.assertEqual(payload["entries"][1]["points"][0]["pident"], 82)
-            self.assertEqual(payload["entries"][2]["tree_layout"]["tips"], 3)
+            self.assertEqual(entries["orf4"]["focus_source"], "nearest_blastp_distance")
+            self.assertEqual(entries["orf4"]["points"][0]["pident"], 82)
+            self.assertEqual(entries["orf5"]["tree_layout"]["tips"], 3)
 
     def test_reverse_search_rejects_ties_and_short_top_alignments(self):
         with tempfile.TemporaryDirectory() as directory:
