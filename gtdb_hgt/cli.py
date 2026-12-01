@@ -14,7 +14,8 @@ from pathlib import Path
 from . import __version__
 from .branch_distances import parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
-from .core import SCORE_DEFINITIONS, collect_hits, inheritance_call, score_genes, self_scores, smooth_and_regions
+from .core import (DISTAL_SCORE_METHODS, SCORE_DEFINITIONS, collect_hits, inheritance_call,
+                   score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
 from .io import (RANKS, canonical_accession, digest, dump_json, lineage, prepare_genbank,
                  read_genes, read_subject_map, read_taxonomy, tsv_write)
@@ -70,7 +71,9 @@ def add_analysis(p):
     p.add_argument("--missing-close", choices=("zero", "na"), default="zero",
                    help="Explicit close-hit censoring policy: zero (flagged) or NA")
     p.add_argument("--score-method", choices=SCORE_DEFINITIONS, default="adaptive",
-                   help="Adaptive upper-hit medians (default), or medians of all hits")
+                   help="Adaptive upper-hit medians (default), or medians of all hits, on the close side")
+    p.add_argument("--distal-score", choices=DISTAL_SCORE_METHODS, default="top-hit",
+                   help="Score each supported distal taxon using its top hit (default) or a median")
     p.add_argument("--hit-mode", choices=("rbh", "forward"), default="rbh",
                    help="Score reciprocal best hits (default) or use the previous forward-only approach")
     p.add_argument("--min-query-cover", type=float, help="Minimum query coverage (default 0.8 with RBH)")
@@ -303,7 +306,7 @@ def analyze(a, folder: Path):
         scored, summaries = score_genes(genes, best, counts, selfs, taxa, query_tax,
                                        a.close_rank, a.donor_rank, a.self_exclude_rank, a.query_genome,
                                        a.min_close_species, a.min_donor_species, missing_policy, a.min_hit_quality,
-                                       score_method=a.score_method)
+                                       score_method=a.score_method, distal_score_method=a.distal_score)
         assignments = assign_orfs_by_rank(genes, best, query_tax, DISPLAY_RANKS,
                                          a.sankey_min_species, a.sankey_margin, a.sankey_method) if a.sankey else None
     finally:
@@ -323,11 +326,12 @@ def analyze(a, folder: Path):
     parameters = {k: getattr(a, k) for k in ("close_rank", "donor_rank", "self_exclude_rank", "min_close_species", "min_donor_species", "min_query_cover", "min_subject_cover", "min_hit_quality", "evalue", "window", "min_valid", "max_gap_bp", "threshold", "min_region_orfs")}
     parameters["missing_close"] = missing_policy
     parameters["score_method"] = a.score_method
+    parameters["distal_score"] = a.distal_score
     parameters["hit_mode"] = a.hit_mode
     manifest = {"version": __version__, "created_utc": datetime.now(timezone.utc).isoformat(),
                 "database_label": a.database_label, "query_taxonomy": query_tax, "query_genome": a.query_genome,
                 "parameters": parameters, "warnings": warnings, "search": provenance,
-                "score_definition": SCORE_DEFINITIONS[a.score_method],
+                "score_definition": score_definition(a.score_method, a.distal_score),
                 "quality_definition": "protein adaptation of WAAFLE: (pident / 100) * qcov * scov; no contig-end correction or multi-hit per-site merging; provisional floor on top bit-score hit, also donor-bin top hit for positive ORF scores; comparison hits retained",
                 "candidate_status": "provisional similarity screen; not HGT probability or validated event direction",
                 "counts": {"orfs": len(scored), "window_eligible_orfs": sum(r["eligible_for_window"] for r in scored),

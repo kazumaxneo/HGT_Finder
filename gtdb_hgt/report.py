@@ -12,7 +12,8 @@ from .report_table import INHERITANCE_LABELS, TABLE_STYLE, paginated_table
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
     parameters = manifest["parameters"]
     adaptive = parameters.get("score_method") == "adaptive"
-    scored_species_fields = {"close_hit_species": "close_scored_species", "donor_species": "donor_scored_species"}
+    distal_top_hit = parameters.get("distal_score") == "top-hit"
+    scored_species_fields = {}
     fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
               "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
               "window_donor_agreement", "top_hit_pident", "top_hit_qcov", "top_hit_scov", "top_hit_quality", "quality_status", "flags"]
@@ -26,7 +27,11 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
     if adaptive:
-        headings[10:12] = ["Close used / valid", "Distal used / valid"]
+        headings[10] = "Close used / valid"
+        scored_species_fields["close_hit_species"] = "close_scored_species"
+    if adaptive or distal_top_hit:
+        headings[11] = "Distal used / valid"
+        scored_species_fields["donor_species"] = "donor_scored_species"
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
     for r in scores:
@@ -34,7 +39,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         for f in fields:
             v = r.get(f)
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
-            if adaptive and f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
+            if f in scored_species_fields and r.get(scored_species_fields[f]) is not None:
                 display = f"{r[scored_species_fields[f]]} / {display}"
             values.append(display)
         orf = r["orf_id"]
@@ -51,7 +56,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         if grade == "hgt_candidate" and orf in tree_pages:
             links.append(["Gene tree", (Path(distances["index"]).parent / tree_pages[orf]).as_posix()])
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
-                       if isinstance(r.get(f), (int, float)) and not (adaptive and f in scored_species_fields)}
+                       if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
         zoom_columns = [1, 2] if r.get("gene") else [1]
         rows.append(dict(id=orf, cells=[INHERITANCE_LABELS[grade], *values], classification=grade,
                          links={1: links} if links else {}, zoom_columns=zoom_columns, sort_values=sort_values))
@@ -73,11 +78,20 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             hit_criteria = (f"<p>Scoring uses one best hit per species after applying at least {query_cover:.0%} "
                             f"query and {subject_cover:.0%} subject coverage.</p>")
         median_criteria = (
-            "<p>Each group is scored by the median of its top k "
+            "<p>The close group is scored by the median of its top k "
             "bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
-            "<p>Close used / valid gives k / N for the close group. Distal used / valid gives k / N "
-            "for the selected candidate taxon.</p>"
+            "<p>Close used / valid gives k / N for the close group.</p>"
         )
+        if not distal_top_hit:
+            median_criteria += "<p>The same median rule is applied to each supported distal taxon.</p>"
+    if distal_top_hit:
+        min_donor = max(2 if adaptive else 1, parameters.get("min_donor_species", 2))
+        median_criteria += (
+            f"<p>Each distal taxon with at least {min_donor} valid reference species is scored by its highest bit score. "
+            "Distal used / valid shows the one scored hit and the number of valid species in the selected taxon.</p>"
+        )
+    elif adaptive:
+        median_criteria += "<p>Distal used / valid gives k / N for the selected candidate taxon.</p>"
     criteria = f'''<details class="inheritance-criteria"><summary>Prediction criteria</summary><ul>
 <li><strong>Orthologous</strong> marks a hit pattern consistent with vertical inheritance. The strongest bit score is on the close side, and the ORF score is zero or lower.</li>
 <li><strong>HGT</strong> marks a candidate for phylogenetic review. The ORF score is positive and at least {threshold:g}.</li>

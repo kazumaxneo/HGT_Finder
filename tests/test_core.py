@@ -52,6 +52,20 @@ class ScoringTests(unittest.TestCase):
             self.assertTrue(r["eligible_for_window"])
             self.assertEqual(r["excluded_self"], 1)
 
+    def test_distal_top_hit_uses_one_score_from_a_supported_taxon(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hits.tsv"
+            self.write_hits(path)
+            best, counts, _ = collect_hits(path, self.taxa, self.qt, "genus", "genus", "species")
+            scores, _ = score_genes([gene(1)], best, counts, {"q1": 500}, self.taxa, self.qt,
+                                    score_method="adaptive", distal_score_method="top-hit")
+            row = scores[0]
+            self.assertEqual(row["donor_label"], "g__B")
+            self.assertEqual((row["donor_scored_species"], row["donor_species"]), (1, 2))
+            self.assertEqual((row["close_median_bitscore"], row["donor_score_bitscore"]), (345, 450))
+            self.assertIsNone(row["donor_median_bitscore"])
+            self.assertAlmostEqual(row["orf_score"], .21)
+
     def test_analyze_scores_only_reciprocal_hits_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -216,6 +230,7 @@ class DefaultTests(unittest.TestCase):
         self.assertEqual(a.close_rank, "genus")
         self.assertEqual(a.score_method, "adaptive")
         self.assertEqual(a.hit_mode, "rbh")
+        self.assertEqual(a.distal_score, "top-hit")
         self.assertEqual((a.min_query_cover, a.min_subject_cover), (.8, .8))
         self.assertEqual(a.window, 5)
         self.assertEqual(a.max_target_seqs, 0)
