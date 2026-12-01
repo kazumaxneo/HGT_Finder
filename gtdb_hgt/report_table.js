@@ -123,6 +123,7 @@
   let pageSize = defaultPageSize;
   let sortColumn = null;
   let descending = false;
+  let selectedId = null;
 
   function render(requested) {
     const {page, total, offset, rows: visible} = pageFor(matches, requested, pageSize);
@@ -131,6 +132,7 @@
     for (const row of visible) {
       const tr = body.insertRow();
       tr.dataset.id = row.id;
+      if (row.id === selectedId) tr.dataset.selected = '';
       if (row.classification) tr.dataset.classification = row.classification;
       row.cells.forEach((value, i) => {
         const td = tr.insertCell();
@@ -208,19 +210,36 @@
       filter();
     };
   }
+  const sortSelect = el('sort-column');
+  const orderSelect = el('sort-order');
+  function setSort(column, isDescending) {
+    sortColumn = column;
+    descending = isDescending;
+    for (const button of sortButtons) {
+      const active = Number(button.dataset.sortColumn) === column;
+      button.parentElement.toggleAttribute('aria-sort', active);
+      if (active) button.parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+      button.querySelector('span').textContent = active ? (descending ? '↓' : '↑') : '';
+    }
+    if (sortSelect) sortSelect.value = column === null ? '' : String(column);
+    if (orderSelect && column !== null) orderSelect.value = descending ? 'desc' : 'asc';
+    filter();
+  }
+  const sortKey = value => (value === '' ? null : /^\d+$/.test(value) ? Number(value) : value);
+  if (sortSelect) sortSelect.onchange = () => setSort(sortKey(sortSelect.value), orderSelect?.value !== 'asc');
+  if (orderSelect) orderSelect.onchange = () => sortColumn !== null && setSort(sortColumn, orderSelect.value !== 'asc');
   for (const button of sortButtons) {
     button.onclick = () => {
       const column = Number(button.dataset.sortColumn);
-      descending = sortColumn === column && !descending;
-      sortColumn = column;
-      for (const other of sortButtons) {
-        other.parentElement.removeAttribute('aria-sort');
-        other.querySelector('span').textContent = '';
-      }
-      button.parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
-      button.querySelector('span').textContent = descending ? '↓' : '↑';
-      filter();
+      setSort(column, sortColumn === column && !descending);
     };
   }
+  // Mark the gene last opened in the genome view so the row is easy to find again.
+  body.addEventListener('click', event => {
+    const action = event.target.closest('[data-zoom-orf]');
+    if (!action) return;
+    selectedId = action.dataset.zoomOrf;
+    for (const tr of body.rows) tr.toggleAttribute('data-selected', tr.dataset.id === selectedId);
+  });
   filter();
 }());

@@ -251,7 +251,7 @@
     draw();
   }
 
-  function zoomToGene(gene, scroll) {
+  function zoomToGene(gene) {
     if (!gene) return;
     el('contig').value = gene.contig;
     selected = gene;
@@ -261,10 +261,6 @@
     el('from').value = from;
     el('to').value = to;
     draw();
-    if (scroll) {
-      el('genome-view').scrollIntoView({block: 'start'});
-      el('genome-view').focus({preventScroll: true});
-    }
   }
 
   function pointerBP(element, event) {
@@ -329,12 +325,13 @@
     });
     if (element.dataset.genomeTrack === 'score') canvas.onclick = event => {
       const bp = pointerBP(element, event);
-      if (bp !== null) zoomToGene(nearestGene(element, bp), false);
+      if (bp !== null) zoomToGene(nearestGene(element, bp));
     };
   }
+  // Table clicks zoom the genome view in place; the page stays on the table.
   document.addEventListener('click', event => {
     const action = event.target.closest('[data-zoom-orf]');
-    if (action) zoomToGene(orfsById.get(action.dataset.zoomOrf), true);
+    if (action) zoomToGene(orfsById.get(action.dataset.zoomOrf));
   });
   extent();
 }());

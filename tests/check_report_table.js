@@ -25,6 +25,9 @@ const scores = [
 assert.deepEqual(sortedRows(scores, 0, false), [scores[2], scores[1], scores[0], scores[3]]);
 assert.deepEqual(sortedRows(scores, 1, false), [scores[2], scores[1], scores[0], scores[3]]);
 assert.deepEqual(sortedRows(scores, 1, true), scores);
+const extra = [{cells: ['a'], sort_values: {nb: 0.2}}, {cells: ['b'], sort_values: {nb: 0.9}}, {cells: ['c']}];
+assert.deepEqual(sortedRows(extra, 'nb', true), [extra[1], extra[0], extra[2]]);
+assert.deepEqual(sortedRows(extra, 'nb', false), [extra[0], extra[1], extra[2]]);
 
 // Column filters
 const {numberCondition, textCondition, compileFilter} = require('../gtdb_hgt/report_table.js');

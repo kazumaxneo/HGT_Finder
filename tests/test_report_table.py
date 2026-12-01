@@ -65,6 +65,18 @@ class ColumnFilterTests(unittest.TestCase):
         self.assertIn('list="t-filter-0" data-filter-type="text"', page)
         self.assertIn('<option value="g__Genus29"></option>', page)
 
+    def test_sort_control_sits_above_the_table(self):
+        rows = [dict(id="a", cells=["HGT", "a", "0.1", ""], classification="hgt_candidate",
+                     sort_values={2: 0.1, "donor_normalized_bitscore": 0.8})]
+        page = paginated_table("genes", ["Prediction", "ORF ID", "ORF score", "Plot"], rows, unsortable=(3,),
+                               extra_sorts=[("Normalized bit score, distal", "donor_normalized_bitscore")])
+        self.assertLess(page.index('data-role="sort-column"'), page.index("<table"))
+        self.assertIn('<option value="">Table order</option><option value="0">Prediction</option>'
+                      '<option value="1">ORF ID</option><option value="2">ORF score</option>'
+                      '<option value="donor_normalized_bitscore">Normalized bit score, distal</option></select>', page)
+        self.assertIn('<option value="desc">High → low</option><option value="asc">Low → high</option>', page)
+        self.assertIn('"donor_normalized_bitscore":0.8', page)
+
 
 if __name__ == "__main__":
     unittest.main()

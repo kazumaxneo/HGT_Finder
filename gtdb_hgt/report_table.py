@@ -57,7 +57,9 @@ TABLE_STYLE = """.report-table{margin:1.2rem 0 2rem}.table-tools,.pagination{dis
 .report-table .column-filters [data-active]{background:#fff6d6;border-color:#c99a1c}
 .report-table .column-filters [aria-invalid=true]{outline:2px solid #b3261e;background:#fdecea}
 .report-table .filter-help{margin:.1rem 0 .5rem;color:#47616d;font-size:.92em}.report-table .filter-help code{background:#eef4f7;padding:0 .2em}
-.report-table .clear-filters{font:inherit;padding:.3rem .6rem;cursor:pointer}.report-table .clear-filters:disabled{cursor:default}"""
+.report-table .clear-filters{font:inherit;padding:.3rem .6rem;cursor:pointer}.report-table .clear-filters:disabled{cursor:default}
+.report-table .table-sort{display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap}.report-table .table-sort select{max-width:20em}
+.report-table tbody tr[data-selected] td{background:#e6f1f8}"""
 
 
 MISSING_VALUES = frozenset(("", "NA", "—", "-"))
@@ -149,8 +151,19 @@ def column_filters(table_id, headings, rows, *, classifications=None, unfilterab
     return controls
 
 
+def sort_control(headings, unsortable, extra_sorts):
+    options = ['<option value="">Table order</option>']
+    options += [f'<option value="{i}">{html.escape(name)}</option>' for i, name in enumerate(headings)
+                if i not in unsortable]
+    options += [f'<option value="{html.escape(key, quote=True)}">{html.escape(label)}</option>'
+                for label, key in extra_sorts]
+    return ('<span class="table-sort"><label>Sort by <select data-role="sort-column">' + "".join(options)
+            + '</select></label> <select data-role="sort-order" aria-label="Sort order">'
+              '<option value="desc">High → low</option><option value="asc">Low → high</option></select></span>')
+
+
 def paginated_table(table_id, headings, rows, *, classifications=None, unsortable=(), unfilterable=(),
-                    multi_value=None):
+                    multi_value=None, extra_sorts=()):
     filters = column_filters(table_id, headings, rows, classifications=classifications, unfilterable=unfilterable,
                              multi_value=multi_value)
     payload = json.dumps(dict(rows=rows, page_size=REPORT_PAGE_SIZE), ensure_ascii=False, allow_nan=False,
@@ -167,6 +180,7 @@ def paginated_table(table_id, headings, rows, *, classifications=None, unsortabl
     table_id = html.escape(table_id, quote=True)
     return f'''<div class="report-table" data-report-table>
 <div class="table-tools"><div class="table-filters"><label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label>
+{sort_control(headings, unsortable, extra_sorts)}
 <button type="button" class="clear-filters" data-role="clear-filters" disabled>Clear filters</button></div>
 <nav class="pagination" aria-label="Gene table pages"><label>Rows per page <select data-role="page-size">{page_sizes}</select></label>
 <button type="button" data-role="prev">Previous</button>
