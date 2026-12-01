@@ -291,7 +291,7 @@ def write_plot_index(path, orfs, pages, labels, status_href=None, input_orfs=Non
     status_link = (f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
                    if status_href else '')
     table = paginated_table("orfs", ["Prediction", "ORF ID", "Gene", "Annotation", "Plot"], rows,
-                            classifications=INHERITANCE_LABELS, unsortable=(4,))
+                            classifications=INHERITANCE_LABELS, unsortable=(4,), unfilterable=(4,))
     page = f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Branch lengths by gene</title><style>body{{font:15px/1.6 system-ui;color:#192c37;max-width:1050px;margin:32px auto;padding:0 18px}}
 a{{color:#175976}}.report-table td:last-child{{white-space:nowrap}}{TABLE_STYLE}</style>

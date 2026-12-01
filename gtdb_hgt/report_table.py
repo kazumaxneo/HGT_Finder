@@ -2,6 +2,7 @@
 
 import html
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -50,10 +51,108 @@ TABLE_STYLE = """.report-table{margin:1.2rem 0 2rem}.table-tools,.pagination{dis
 .report-table [data-classification] td:first-child{font-weight:650;color:#52636e}
 .report-table [data-classification=hgt_candidate] td:first-child{color:#974124}
 .report-table [data-classification=vertical_compatible] td:first-child{color:#18634f}
-.report-table .row-summary{color:#47616d;font-variant-numeric:tabular-nums}.report-table .empty-row{text-align:center;padding:1.2rem}"""
+.report-table .row-summary{color:#47616d;font-variant-numeric:tabular-nums}.report-table .empty-row{text-align:center;padding:1.2rem}
+.report-table .column-filters th{background:#f8fbfc;padding:.3rem .4rem;font-weight:400;vertical-align:middle}
+.report-table .column-filters input,.report-table .column-filters select{box-sizing:border-box;width:100%;min-width:6.5em;max-width:16em;font:inherit;font-size:.92em;padding:.2rem .3rem}
+.report-table .column-filters [data-active]{background:#fff6d6;border-color:#c99a1c}
+.report-table .column-filters [aria-invalid=true]{outline:2px solid #b3261e;background:#fdecea}
+.report-table .filter-help{margin:.1rem 0 .5rem;color:#47616d;font-size:.92em}.report-table .filter-help code{background:#eef4f7;padding:0 .2em}
+.report-table .clear-filters{font:inherit;padding:.3rem .6rem;cursor:pointer}.report-table .clear-filters:disabled{cursor:default}"""
 
 
-def paginated_table(table_id, headings, rows, *, classifications=None, unsortable=()):
+MISSING_VALUES = frozenset(("", "NA", "—", "-"))
+SELECT_LIMIT = 20
+SUGGESTION_LIMIT = 300
+TRAILING_NUMBER = re.compile(r"\s+[-+]?\d+(?:\.\d+)?$")
+
+
+def filter_tag(part):
+    """Group per-gene notes such as "query self 0.812" under one filter value."""
+    return TRAILING_NUMBER.sub("", part.strip())
+
+
+def option(value, label, count, selected=False):
+    return (f'<option value="{html.escape(value, quote=True)}"{" selected" if selected else ""}>'
+            f'{html.escape(label)} ({count:,})</option>')
+
+
+def prediction_options(rows, classifications):
+    labels = {key: Counter() for key in classifications}
+    for row in rows:
+        labels.setdefault(row.get("classification"), Counter())[row["cells"][0]] += 1
+    parts = [f'<option value="">All ({len(rows):,})</option>']
+    for key, base in classifications.items():
+        found = labels.get(key, Counter())
+        total = sum(found.values())
+        if not found or set(found) == {base}:
+            parts.append(option(key, base, total))
+            continue
+        ordered = sorted(found, key=lambda label: (label != base, -found[label], label))
+        parts.append(f'<optgroup label="{html.escape(base, quote=True)}">' + option(key, f"All {base}", total)
+                     + "".join(option("=" + label, label, found[label]) for label in ordered) + '</optgroup>')
+    return "".join(parts)
+
+
+def column_filters(table_id, headings, rows, *, classifications=None, unfilterable=(), multi_value=None):
+    """Choose a filter control for each column and attach per-row tags for multi-value columns."""
+    multi_value = multi_value or {}
+    controls = []
+    for i, name in enumerate(headings):
+        label = html.escape(f"Filter {name}", quote=True)
+        common = f'data-filter-column="{i}" aria-label="{label}" title="{label}"'
+        if i in unfilterable:
+            controls.append('<th></th>')
+            continue
+        if i == 0 and classifications:
+            controls.append(f'<th><select {common} data-filter-type="select" data-role="classification">'
+                            f'{prediction_options(rows, classifications)}</select></th>')
+            continue
+        cells = [row["cells"][i] for row in rows]
+        if i in multi_value:
+            tags = Counter()
+            untagged = 0
+            for row in rows:
+                found = list(dict.fromkeys(filter_tag(part) for part in row["cells"][i].split(multi_value[i])
+                                           if part.strip()))
+                if found:
+                    row.setdefault("tags", {})[str(i)] = found
+                    tags.update(found)
+                else:
+                    untagged += 1
+            options = (f'<option value="">All ({len(rows):,})</option>' + option("@none", "(none)", untagged)
+                       + "".join(option(tag, tag, tags[tag]) for tag in sorted(tags, key=lambda t: (-tags[t], t))))
+            controls.append(f'<th><select {common} data-filter-type="tags">{options}</select></th>')
+            continue
+        present = [row for row, cell in zip(rows, cells) if cell not in MISSING_VALUES]
+        if present and all(isinstance((row.get("sort_values") or {}).get(i), (int, float))
+                           and not isinstance(row["sort_values"][i], bool) for row in present):
+            controls.append(f'<th><input type="text" inputmode="decimal" autocomplete="off" {common} '
+                            'data-filter-type="number" placeholder="&gt;=, &lt;, a-b"></th>')
+            continue
+        counts = Counter(cells)
+        if len(counts) <= SELECT_LIMIT and len(counts) < len(rows):
+            options = f'<option value="">All ({len(rows):,})</option>' + "".join(
+                option("=" + value, value or "(blank)", counts[value])
+                for value in sorted(counts, key=lambda v: (-counts[v], v)))
+            controls.append(f'<th><select {common} data-filter-type="select">{options}</select></th>')
+            continue
+        suggestions = ""
+        values = sorted(value for value in counts if value not in MISSING_VALUES)
+        list_attr = ""
+        if len(values) <= SUGGESTION_LIMIT:
+            list_id = html.escape(f"{table_id}-filter-{i}", quote=True)
+            list_attr = f' list="{list_id}"'
+            suggestions = f'<datalist id="{list_id}">' + "".join(
+                f'<option value="{html.escape(value, quote=True)}"></option>' for value in values) + '</datalist>'
+        controls.append(f'<th><input type="search" autocomplete="off" {common}{list_attr} data-filter-type="text" '
+                        f'placeholder="contains…">{suggestions}</th>')
+    return controls
+
+
+def paginated_table(table_id, headings, rows, *, classifications=None, unsortable=(), unfilterable=(),
+                    multi_value=None):
+    filters = column_filters(table_id, headings, rows, classifications=classifications, unfilterable=unfilterable,
+                             multi_value=multi_value)
     payload = json.dumps(dict(rows=rows, page_size=REPORT_PAGE_SIZE), ensure_ascii=False, allow_nan=False,
                          separators=(",", ":")).replace("<", "\\u003c").replace("&", "\\u0026")
     header = []
@@ -65,19 +164,18 @@ def paginated_table(table_id, headings, rows, *, classifications=None, unsortabl
     script = Path(__file__).with_name("report_table.js").read_text(encoding="utf-8")
     page_sizes = "".join(f'<option value="{size}"{" selected" if size == REPORT_PAGE_SIZE else ""}>{size:,}</option>'
                          for size in REPORT_PAGE_SIZES)
-    filter_control = ""
-    if classifications:
-        counts = Counter(row.get("classification") for row in rows)
-        options = ''.join(f'<option value="{html.escape(key, quote=True)}">{html.escape(label)} ({counts[key]:,})</option>'
-                          for key, label in classifications.items())
-        filter_control = ('<label>Prediction <select data-role="classification">'
-                          f'<option value="">All ({len(rows):,})</option>{options}</select></label>')
+    table_id = html.escape(table_id, quote=True)
     return f'''<div class="report-table" data-report-table>
-<div class="table-tools"><div class="table-filters">{filter_control}<label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label></div>
+<div class="table-tools"><div class="table-filters"><label>Search genes <input type="search" data-role="search" placeholder="Gene, ORF ID, or annotation"></label>
+<button type="button" class="clear-filters" data-role="clear-filters" disabled>Clear filters</button></div>
 <nav class="pagination" aria-label="Gene table pages"><label>Rows per page <select data-role="page-size">{page_sizes}</select></label>
 <button type="button" data-role="prev">Previous</button>
 <label>Page <input type="number" min="1" step="1" data-role="page"></label>
 <span data-role="total" aria-hidden="true"></span><button type="button" data-role="next">Next</button></nav>
 <span class="row-summary" data-role="summary" aria-live="polite"></span></div>
-<div class="table-overflow"><table id="{html.escape(table_id, quote=True)}"><thead><tr>{"".join(header)}</tr></thead><tbody></tbody></table></div>
+<p class="filter-help">Filter each column in the row below the headings. Text: part of a value, <code>=value</code> for an exact
+value, <code>!value</code> to exclude, <code>=</code> for blank cells. Numbers: <code>0.15</code>, <code>&gt;=0.15</code>,
+<code>&lt;0</code> or <code>0.1-0.3</code>. Rows must satisfy every filter.</p>
+<div class="table-overflow"><table id="{table_id}"><thead><tr>{"".join(header)}</tr>
+<tr class="column-filters">{"".join(filters)}</tr></thead><tbody></tbody></table></div>
 <script type="application/json" data-role="data">{payload}</script><script>{script}</script></div>'''

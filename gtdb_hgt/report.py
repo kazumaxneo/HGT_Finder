@@ -113,7 +113,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         zoom_columns = [1, 2] if r.get("gene") else [1]
         rows.append(dict(id=orf, cells=[predictions[orf], *values], classification=grade,
                          links={1: links} if links else {}, zoom_columns=zoom_columns, sort_values=sort_values))
-    gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS)
+    gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS,
+                                 multi_value={headings.index("Flags"): "; "})
     hit_criteria = ""
     if parameters.get("hit_mode") == "rbh":
         query_cover = parameters["min_query_cover"]
