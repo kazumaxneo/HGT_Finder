@@ -299,6 +299,10 @@
     if (gene) {
       lines.push(`${gene.orf_id} ${gene.gene || ''}  ${int(genomeBP(gene.start))}–${int(genomeBP(gene.end))} bp`, gene.product || '',
           `ORF score ${number(gene.orf_score)} · Moving average ${number(gene.window_score)}${gene.donor_label ? ` · ${gene.donor_label}` : ''}`,
+          gene.gene_gc == null ? '' : `Gene GC ${number(gene.gene_gc, 1)}%` +
+            (gene.gc_delta == null ? '' : ` · ΔGC ${gene.gc_delta >= 0 ? '+' : ''}${number(gene.gc_delta, 1)} pt`) +
+            (gene.gc3_delta == null ? '' : ` · ΔGC3 ${gene.gc3_delta >= 0 ? '+' : ''}${number(gene.gc3_delta, 1)} pt`) +
+            (gene.cai == null ? '' : ` · CAI ${number(gene.cai)}`),
           gene.flags);
     }
     const window = contigDNA()?.windows[view.size];

@@ -7,7 +7,37 @@ from urllib.parse import quote
 
 from . import __version__
 from .core import ORTHOLOGOUS_MARGIN, inheritance_call
+from .gene_context import hgt_neighbours
 from .report_table import HGT_RBH_NOTES, INHERITANCE_LABELS, TABLE_STYLE, paginated_table, prediction_label
+
+CONTEXT_COLUMNS = (
+    ("mobile_distance_bp", "Nearest IS / phage (bp)", "int"),
+    ("trna_distance_bp", "Nearest tRNA (bp)", "int"),
+    ("hgt_neighbours", "HGT calls within ±5 genes", "int"),
+    ("gene_gc", "Gene GC (%)", "pct"),
+    ("gc_delta", "ΔGC vs CDS mean (pt)", "signed"),
+    ("gc3_delta", "ΔGC3 vs CDS mean (pt)", "signed"),
+    ("cai", "CAI", "f3"),
+)
+
+
+def context_number(value):
+    if value is None or value == "":
+        return None
+    number = float(value)
+    return int(number) if number.is_integer() and not isinstance(value, float) else number
+
+
+def format_context(value, style):
+    if value is None:
+        return "NA"
+    if style == "int":
+        return f"{int(value):,}"
+    if style == "pct":
+        return f"{value:.1f}"
+    if style == "signed":
+        return f"{value:+.1f}"
+    return f"{value:.3f}"
 
 
 def write_report(path: Path, scores, regions, manifest, *, composition=None):
@@ -61,11 +91,29 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     hit_position = 3 + len(mobile_fields)
     fields[hit_position:hit_position] = ("close_hit_species", "distal_hit_species")
     headings[hit_position + 1:hit_position + 1] = hit_columns
+    grades = {}
+    for r in scores:
+        call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
+        grades[r["orf_id"]] = call if call in INHERITANCE_LABELS else "unresolved"
+    neighbours = hgt_neighbours(scores, grades)
+    context = {r["orf_id"]: {key: context_number(r.get(key)) for key, _, _ in CONTEXT_COLUMNS}
+               for r in scores}
+    for orf, count in neighbours.items():
+        context[orf]["hgt_neighbours"] = count
+    shown_context = [(key, heading, style) for key, heading, style in CONTEXT_COLUMNS
+                     if key == "hgt_neighbours" or any(values[key] is not None for values in context.values())]
+    fields[hit_position:hit_position] = [key for key, _, _ in shown_context]
+    headings[hit_position + 1:hit_position + 1] = [heading for _, heading, _ in shown_context]
+    context_styles = {key: style for key, _, style in shown_context}
     predictions = {}
     limited_count = 0
     for r in scores:
         values = []
+        orf = r["orf_id"]
         for f in fields:
+            if f in context_styles:
+                values.append(format_context(context[orf][f], context_styles[f]))
+                continue
             v = r.get(f)
             if f in mobile_fields:
                 v = v or "-"
@@ -87,7 +135,6 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 if valid is not None:
                     display = str(valid) if v is None else f"{display} / {valid}"
             values.append(display)
-        orf = r["orf_id"]
         links = []
         encoded_orf = quote(orf, safe="")
         if orf in distributed_orfs:
@@ -99,8 +146,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
                 links.append(["BLASTP p-distance", href + "?orf=" + encoded_orf + "&metric=blastp"])
             else:
                 links.append(["Branch lengths", href + "?orf=" + encoded_orf])
-        call = r.get("inheritance_call") or inheritance_call(r, threshold, min_close)
-        grade = call if call in INHERITANCE_LABELS else "unresolved"
+        grade = grades[orf]
         predictions[orf] = prediction_label(grade, r.get("hgt_support"), r.get("flags"))
         limited_count += grade == "hgt_candidate" and r.get("hgt_support") == "limited"
         if orf in tree_pages and orf in plotted_orfs:
@@ -110,6 +156,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
             values.append(" / ".join("NA" if value is None else f"{float(value):.3f}" for value in bits))
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
+        sort_values.update({i + 1: context[orf][f] for i, f in enumerate(fields)
+                            if f in context_styles and context[orf][f] is not None})
         if normalized:
             for key in ("close_normalized_bitscore", "donor_normalized_bitscore"):
                 if r.get(key) is not None:
@@ -208,7 +256,7 @@ The Flags column notes support from the best close hit.</p>{narrow_criteria}
 <p>The distal taxon support threshold applies to the standard HGT call. If no distal taxon reaches that threshold, the strongest
 distal hit can still be used for an Orthologous call when it scores at or below the close median and the best
 overall hit is close. These sparse-distal comparisons are excluded from HGT region scoring.</p>
-<p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}{limited_criteria}</details>'''
+<p>Each bit score is divided by the bit score of the query protein aligned to itself. The ORF score subtracts the close value from the distal value.</p>{hit_criteria}{median_criteria}{limited_criteria}</details>''' + context_notes(manifest.get("gene_context"), context_styles)
     chart_exclusions = set(manifest.get("linear_window_origin_crossing_orfs", []))
     compact = [{k: r.get(k) for k in ("orf_id", "contig", "start", "end", "gene", "product", "orf_score", "window_score", "flags", "donor_label")}
                for r in scores]
@@ -216,6 +264,9 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
     for row in compact:
         row["prediction"] = predictions[row["orf_id"]]
         row["tree_status"] = tree_status.get(row["orf_id"], "")
+        for key in ("gene_gc", "gc_delta", "gc3_delta", "cai"):
+            if context[row["orf_id"]].get(key) is not None:
+                row[key] = round(context[row["orf_id"]][key], 3)
         if row["orf_id"] in chart_exclusions:
             row["chart_excluded"] = True
         if row["orf_id"] in origin_spanning:
@@ -287,6 +338,36 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
 </html>'''
     path.write_text(page, encoding="utf-8")
+
+
+def context_notes(summary, shown):
+    """Explain the per-gene context columns; the genome view below keeps the sliding-window tracks."""
+    summary = summary or {}
+    items = []
+    if "mobile_distance_bp" in shown:
+        items.append("<li><strong>Nearest IS / phage</strong> gives the gap in bp to the closest gene with an IS, "
+                     "transposon or phage label on the same contig; 0 marks a labelled or overlapping gene.</li>")
+    if "trna_distance_bp" in shown:
+        count = summary.get("trna_genes")
+        items.append("<li><strong>Nearest tRNA</strong> gives the gap in bp to the closest tRNA or tmRNA gene"
+                     + (f" ({count:,} in the query annotation)" if count is not None else "")
+                     + ". Genomic islands often integrate next to tRNA genes. NA means the contig has none.</li>")
+    items.append("<li><strong>HGT calls within ±5 genes</strong> counts other HGT calls, including limited support, "
+                 "among the five neighbouring genes on each side. Clusters can indicate a block acquired together.</li>")
+    if "gene_gc" in shown:
+        gc, gc3 = summary.get("genome_cds_gc"), summary.get("genome_cds_gc3")
+        mean = f" ({gc:.1f}% GC and {gc3:.1f}% GC3 across all CDS)" if gc is not None and gc3 is not None else ""
+        items.append("<li><strong>Gene GC</strong> is the GC content of the CDS. <strong>ΔGC</strong> and "
+                     f"<strong>ΔGC3</strong> subtract the pooled CDS mean{mean} in percentage points; GC3 uses "
+                     "third codon positions. The genome view below plots GC and dinucleotide deviation in sliding "
+                     "windows around each gene.</li>")
+    if "cai" in shown:
+        reference = summary.get("cai_reference_genes")
+        items.append("<li><strong>CAI</strong> is the codon adaptation index relative to ribosomal protein genes"
+                     + (f" ({reference:,} genes)" if reference else "")
+                     + ". Recently acquired genes often have lower values than highly expressed native genes.</li>")
+    return ('<details class="inheritance-criteria"><summary>Gene context columns</summary><ul>' + "".join(items)
+            + "</ul><p>These columns support review and do not change the prediction.</p></details>")
 
 
 def genome_tracks_html(options, orfs, regions, parameters, composition, chart_exclusions):

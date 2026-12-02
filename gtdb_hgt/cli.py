@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
+from .gene_context import gene_context
 from .core import (DISTAL_SCORE_METHODS, ORTHOLOGOUS_FALLBACK_MIN_IDENTITY, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS,
                    apply_close_rbh_orthology, apply_top_rbh_hgt, collect_hits, inheritance_call,
                    score_definition, score_genes, self_scores, smooth_and_regions)
@@ -403,6 +404,11 @@ def analyze(a, folder: Path):
         raise ValueError("No taxonomy-mapped eligible hits for any ORF. Check ID mapping, taxonomy, self exclusions and coverage filters.")
     scored, regions = smooth_and_regions(scored, a.window, a.min_valid, a.threshold,
                                          a.max_gap_bp, a.min_region_orfs, origin_spanning_orfs=origin_spanning_orfs)
+    context_summary = None
+    if dna_source:
+        context_values, context_summary = gene_context(dna_source, scored)
+        for row in scored:
+            row.update(context_values[row["orf_id"]])
     tsv_write(folder / "orf_scores.tsv", scored)
     region_fields = ["region_id", "contig", "start", "end", "n_orfs", "n_scored_orfs", "mean_window_score", "mean_raw_score", "donor_taxon", "donor_agreement", "orf_ids", "boundary_note"]
     tsv_write(folder / "regions.tsv", regions, region_fields)
@@ -436,6 +442,8 @@ def analyze(a, folder: Path):
         manifest["linear_window_origin_crossing_orfs"] = sorted(origin_spanning_orfs)
     if mobile:
         manifest["mobile_annotations"] = mobile
+    if context_summary:
+        manifest["gene_context"] = context_summary
     if rbh_stats is not None:
         manifest["rbh"] = {**rbh_stats, "query_faa": str(a.query_faa.resolve()),
                            "reference_faa": str(a.reference_faa.resolve())}
