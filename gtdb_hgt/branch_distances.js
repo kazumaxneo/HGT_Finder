@@ -227,7 +227,6 @@
     if (metric.selectedOptions[0]?.disabled) metric.value = hasGeneDistance ? 'gene' : 'blastp';
     focus.disabled = Boolean(item.query_only);
     taxon.disabled = Boolean(item.query_only);
-    el('plot-heading').textContent = hasGeneDistance ? 'Branch-length comparison' : 'BLASTP distance comparison';
     el('tree-unavailable').hidden = hasGeneDistance;
     el('focus-key').textContent = item.query_only
       ? 'The open circle shows the query at host distance 0 and BLASTP p-distance 0.'

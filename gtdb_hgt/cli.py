@@ -509,7 +509,7 @@ def analyze(a, folder: Path):
         branch_report = plot_branch_distances(a.phylogeny_dir, folder / "branch_distances",
                                                host_tree=a.host_tree, query_tip=a.query_tip,
                                                orfs=selected, focus=a.focal_points, taxonomies=taxa,
-                                               labels=available)
+                                               labels=available, main_report=folder / "report.html")
         manifest["branch_distances"] = dict(index="branch_distances/index.html", **branch_report)
     if composition:
         manifest["composition"] = dict(query_dna=str(dna_source.resolve()), query_dna_sha256=digest(dna_source),
@@ -539,6 +539,7 @@ def read_score_labels(path):
 def infer_and_plot(a, run_dir, out, labels, *, report_root=None):
     if not labels:
         raise ValueError("Gene tree inference needs a run with at least one ORF")
+    main_report = report_root / "report.html" if report_root is not None else None
     report_root = report_root or out
     query_faa = a.query_faa or run_dir / "input/query.faa"
     trees, selected = infer_gene_phylogenies(
@@ -553,7 +554,7 @@ def infer_and_plot(a, run_dir, out, labels, *, report_root=None):
         focus = {orf: tip for orf, tip in getattr(a, "focal_points", {}).items() if orf in plotted}
         summary = plot_branch_distances(trees, out / "branch_distances", host_tree=a.host_tree,
                                         orfs=selected, focus=focus, labels=labels, status_href="../orf_status.tsv",
-                                        input_orfs=len(labels))
+                                        input_orfs=len(labels), main_report=main_report)
         summary["index"] = (out / "branch_distances/index.html").relative_to(report_root).as_posix()
     summary["status_tsv"] = (out / "orf_status.tsv").relative_to(report_root).as_posix()
     summary["input_orfs"] = len(labels)

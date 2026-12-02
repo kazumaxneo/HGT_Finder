@@ -7,6 +7,7 @@ import html
 import json
 import math
 import re
+from os.path import relpath
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
@@ -177,7 +178,8 @@ def parse_focal_points(values):
 
 
 def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=None,
-                          focus=None, taxonomies=None, labels=None, status_href=None, input_orfs=None):
+                          focus=None, taxonomies=None, labels=None, status_href=None, input_orfs=None,
+                          main_report=None):
     """Render all saved tree pairs by default; a selection can be given by ORF ID."""
     root, out = Path(root), Path(out)
     if out.exists() and any(out.iterdir()):
@@ -194,11 +196,12 @@ def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=Non
     if set(focus) - set(selected):
         raise ValueError("Each --focus ORF must be included in the plot selection")
     shared_host = (*read_tree(host_tree), digest(Path(host_tree)), {}) if host_tree else None
+    main_href = Path(relpath(main_report, out)).as_posix() if main_report is not None else None
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
         staged = Path(tmp) / "plots"
         summary = write_plot_pages(staged, selected, folders, shared_host, query_tip, focus, taxonomies, labels,
-                                   status_href, input_orfs)
+                                   status_href, input_orfs, main_href)
         if out.is_dir():
             out.rmdir()
         staged.rename(out)
@@ -206,7 +209,7 @@ def plot_branch_distances(root, out, *, host_tree=None, query_tip=None, orfs=Non
 
 
 def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxonomies, labels,
-                     status_href, input_orfs):
+                     status_href, input_orfs, main_href):
     out.mkdir()
     paged = len(selected) > min(ORFS_PER_PAGE, REPORT_PAGE_SIZE)
     if paged:
@@ -218,6 +221,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     status_link = ''
     if status_href:
         status_link = f'<p><a href="{html.escape(status_href, quote=True)}">Plot status for all ORFs (TSV)</a></p>'
+    back_href = f"../{main_href or 'index.html'}" if paged else main_href
     with (out / "branch_distances.json").open("w", encoding="utf-8") as detail:
         detail.write('{"ranks": ' + json.dumps(RANKS) + ', "entries": [\n')
         for offset in range(0, len(selected), ORFS_PER_PAGE):
@@ -241,8 +245,7 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
             detail.write(',\n'.join(json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in entries))
             if paged:
                 pages.update(dict.fromkeys(subset, path))
-            nav = '<p><a href="../index.html">Back to gene list</a></p>' if paged else status_link
-            write_plot_page(out / path, entries, nav)
+            write_plot_page(out / path, entries, "" if paged else status_link, main_href=back_href)
         if paged:
             summary["orf_pages"] = pages
         if tree_pages:
@@ -258,12 +261,14 @@ def write_plot_pages(out, selected, folders, shared_host, query_tip, focus, taxo
     return summary
 
 
-def write_plot_page(path, entries, nav=""):
+def write_plot_page(path, entries, nav="", *, main_href=None):
     template = Path(__file__).with_name("branch_distances.html").read_text(encoding="utf-8")
     js = Path(__file__).with_name("branch_distances.js").read_text(encoding="utf-8")
     tree_js = Path(__file__).with_name("phylogeny_view.js").read_text(encoding="utf-8")
     payload = json.dumps(dict(ranks=RANKS, entries=entries), ensure_ascii=False, allow_nan=False)
     payload = payload.replace("<", "\\u003c").replace("&", "\\u0026")
+    if main_href:
+        nav = f'<p><a href="{html.escape(main_href, quote=True)}">Back to main page</a></p>' + nav
     replacements = {"DATA": f"const payload = {payload};", "SCRIPT": js, "TREE": tree_js, "NAV": nav}
     page = re.sub(r"/\* (DATA|SCRIPT|TREE|NAV) \*/", lambda match: replacements[match[1]], template)
     path.write_text(page, encoding="utf-8")
