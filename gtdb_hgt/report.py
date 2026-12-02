@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from . import __version__
 from .core import ORTHOLOGOUS_MARGIN, inheritance_call
+from .enrichment import ENRICHMENT_STYLE, annotation_columns, enrichment_panel
 from .gene_context import hgt_neighbours
 from .report_table import HGT_RBH_NOTES, INHERITANCE_LABELS, TABLE_STYLE, paginated_table, prediction_label
 
@@ -40,7 +41,7 @@ def format_context(value, style):
     return f"{value:.3f}"
 
 
-def write_report(path: Path, scores, regions, manifest, *, composition=None):
+def write_report(path: Path, scores, regions, manifest, *, composition=None, functional=None):
     parameters = manifest["parameters"]
     adaptive = parameters.get("score_method") == "adaptive"
     distal_top_hit = parameters.get("distal_score") == "top-hit"
@@ -105,6 +106,12 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
     fields[hit_position:hit_position] = [key for key, _, _ in shown_context]
     headings[hit_position + 1:hit_position + 1] = [heading for _, heading, _ in shown_context]
     context_styles = {key: style for key, _, style in shown_context}
+    eggnog = {}
+    if functional:
+        eggnog = {orf: annotation_columns(functional["annotations"], orf) for orf in grades}
+        eggnog_position = hit_position + len(shown_context)
+        fields[eggnog_position:eggnog_position] = ["eggnog_cog", "eggnog_name", "eggnog_kegg_ko"]
+        headings[eggnog_position + 1:eggnog_position + 1] = ["COG category", "eggNOG name", "KEGG KO"]
     predictions = {}
     limited_count = 0
     for r in scores:
@@ -113,6 +120,9 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None):
         for f in fields:
             if f in context_styles:
                 values.append(format_context(context[orf][f], context_styles[f]))
+                continue
+            if f.startswith("eggnog_"):
+                values.append(eggnog[orf][f] or "-")
                 continue
             v = r.get(f)
             if f in mobile_fields:
@@ -317,6 +327,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
         )
     evalue_cutoff = f' | Search E-value cutoff · {parameters["evalue"]:g}' if "evalue" in parameters else ""
     genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
+    enrichment = enrichment_panel(functional, scores, grades, predictions, threshold) if functional else ""
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
 <style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
@@ -326,6 +337,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
 .track-cursor{position:absolute;top:1px;bottom:28px;width:1px;background:#8298a8;pointer-events:none}.track-legend{margin:.3rem 0 1.1rem;color:#496573}
 .genome-view h3{margin:1.1rem 0 .3rem}.genome-view #view-location{margin:.25rem 0;color:#325571}.genome-view #window-summary{color:#496573}
 .report-table .gene-zoom{padding:0;border:0;background:transparent;color:#14628f;font:inherit;text-decoration:underline;cursor:pointer}
+''' + ENRICHMENT_STYLE + '''
 </style>
 <main><header><h1>HGT_Finder · ''' + version + '''</h1><p>ORF similarity screening and candidate regions</p></header>
 <div class="notice">Scores and predictions summarize similarity evidence. Candidate taxa identify reference matches. Evaluating transfer, donor identity, or gene absence requires additional evidence.</div>
@@ -333,7 +345,7 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
 <div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
 <p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + evalue_cutoff + '''</p>
 ''' + summary + resources + '''
-<h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom the genome view below to the gene and 1 kb on either side; the page stays on the table. Use Sort by or a column heading to sort.</p>''' + criteria + mobile_note + gene_table + genome_view + '''
+<h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom the genome view below to the gene and 1 kb on either side; the page stays on the table. Use Sort by or a column heading to sort.</p>''' + criteria + mobile_note + gene_table + enrichment + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
 <p><a href="orf_scores.tsv">ORF scores (TSV)</a> · <a href="regions.tsv">Candidate regions (TSV)</a> · <a href="taxon_summaries.tsv">Hit summaries by taxon (TSV)</a> · <a href="run.json">Run parameters and inputs</a></p></main>
 </html>'''

@@ -20,9 +20,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .plot{border-top:1px solid var(--line);overflow:auto}.plot svg{display:block;width:100%;height:auto;min-width:540px}
 #inline-tree{margin:24px 0;border-top:1px solid var(--line)}#inline-tree h2{margin:.7em 0 0}#tree-plot{overflow-x:auto}
 svg [data-point]:focus{stroke:#1a2c36;stroke-width:3px;outline:none}#stats{font-variant-numeric:tabular-nums}
+.call-banner{display:inline-block;margin:0 0 10px;padding:6px 14px;border-radius:6px;font-size:clamp(20px,3vw,28px);font-weight:700;border:2px solid currentColor}
+.call-banner[data-call=hgt]{color:#974124;background:#fbeee8}.call-banner[data-call=ortholog]{color:#18634f;background:#e7f4ef}
+.call-banner[data-call=unknown]{color:#52636e;background:#eef2f4}.call-banner small{font-size:.62em;font-weight:600;margin-left:.5em}
 </style>
 </head>
 <body><main>
+<p id="call-banner" class="call-banner" role="status" hidden></p>
 <h1 id="plot-heading">Branch-length comparison</h1>
 /* NAV */
 <p class="hint">Compare host-tree distances with gene-tree or BLASTP distances from the query.</p>

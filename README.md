@@ -225,7 +225,17 @@ HGT_Finder infer-phylogenies --run-dir run --host-tree host.nwk --query-tip GCF_
 
 両方の一覧で、列見出しのすぐ下に列ごとの絞り込み欄があります。**Prediction** ではHGT・Orthologous・Unknownの各グループに加え、**HGT (limited support)** や **Orthologous (narrow margin)** などの個別ラベルも選べます。**Flags** では個々のフラグを1つ選び、そのフラグを持つ遺伝子だけを表示します。`(none)` はフラグのない遺伝子です。数値の列には `0.15`、`>=0.15`、`<0`、`0.1-0.3` のように条件を入力します。文字の列は部分一致です。`=値` で完全一致、`!値` で除外、`=` だけで空欄の遺伝子を表示します。複数の欄と検索欄は同時に適用されます。**Clear filters** ですべての条件を解除します。表の上の **Sort by** で列を選び、**High → low** または **Low → high** で並べ替えます。数値の列は数値順です。メインレポートでは正規化ビットスコアの近縁側・遠縁側をそれぞれ選べます。列見出しを押しても同じ並べ替えになり、同じ見出しをもう一度押すと順序を反転します。ORF IDや遺伝子名を押すと、下のゲノム図がその遺伝子の前後1 kbに拡大されます。画面は表の位置のまま動かず、押した行は色付きで示されます。
 
-`--query-dna` または `--genbank` を指定すると、遺伝子表に見直し用の列が加わります。**Nearest IS / phage** と **Nearest tRNA** は同じコンティグ上の最寄りの可動因子遺伝子・tRNA遺伝子までの距離（bp）、**HGT calls within ±5 genes** は前後5遺伝子にある他のHGT判定の数です。**Gene GC**、**ΔGC**、**ΔGC3** は遺伝子自身のGC含量と全CDS平均との差（ポイント）、**CAI** はリボソームタンパク質遺伝子を基準にしたコドン適応度です。ゲノム図のスライディングウィンドウのGC・ジヌクレオチド偏差とは別に、遺伝子単位の値として `orf_scores.tsv` にも保存されます。判定には使いません。枝長比較の一覧には作図できた遺伝子が含まれ、判定は元のORFスコア表の `inheritance_call` を使います。
+`--query-dna` または `--genbank` を指定すると、遺伝子表に見直し用の列が加わります。**Nearest IS / phage** と **Nearest tRNA** は同じコンティグ上の最寄りの可動因子遺伝子・tRNA遺伝子までの距離（bp）、**HGT calls within ±5 genes** は前後5遺伝子にある他のHGT判定の数です。**Gene GC**、**ΔGC**、**ΔGC3** は遺伝子自身のGC含量と全CDS平均との差（ポイント）、**CAI** はリボソームタンパク質遺伝子を基準にしたコドン適応度です。ゲノム図のスライディングウィンドウのGC・ジヌクレオチド偏差とは別に、遺伝子単位の値として `orf_scores.tsv` にも保存されます。判定には使いません。枝長比較の一覧には作図できた遺伝子が含まれ、判定は元のORFスコア表の `inheritance_call` を使います。散布図と系統樹のページの先頭には、判定に応じて **HGT candidate**、**Ortholog candidate**、**Unknown (unresolved)** の見出しを色付きで表示し、limited support などの補足を添えます。
+
+### 機能エンリッチメント解析
+
+eggNOG-mapperの注釈を渡すと、メインレポートの遺伝子表の下に **Functional enrichment** が加わります。`--eggnog-annotations` に既存の `.emapper.annotations` を指定するか、`--eggnog-data-dir` にeggNOGデータベースのディレクトリを指定して、クエリタンパク質に対してeggNOG-mapper（DIAMONDモード）を実行します。`--go-obo` に `go-basic.obo` を渡すとGO用語に名前が付き、生物学的過程・分子機能・細胞構成要素に分かれます。`--term-names` にはKEGG REST の `list/pathway`、`list/module`、`list/ko` の出力など、ID と名前の2列のTSVを繰り返し指定できます。
+
+```bash
+HGT_Finder analyze ... --eggnog-data-dir ~/eggNOGmapperDB --go-obo go-basic.obo --term-names kegg_pathways.tsv --term-names kegg_modules.tsv
+```
+
+解析対象は、HGT判定全体、通常判定のHGT、高信頼のHGT（暫定条件として、通常判定のうちORFスコアが閾値の2倍以上、ヒット品質が基準を満たし、50%再検索を使っていないもの）、limited supportのHGT、比較用のOrthologousとUnknown、そして表の検索・絞り込みで選んだ遺伝子です。データベースはGO（3分類）、KEGG pathway・module・orthology、COGカテゴリ、Pfam、CAZyから選べます。同じデータベースで注釈のある遺伝子全体を背景に、片側Fisher正確確率検定を行います。背景で指定の件数範囲（既定では3〜500遺伝子）に入る全用語を、選択した遺伝子集合での出現が0件の場合も含めてBenjamini–Hochberg法で補正します。計算はブラウザ内で行い、検定した全用語をTSVで保存できます。表には **COG category**、**eggNOG name**、**KEGG KO** の列も加わります。
 
 HTMLレポートと各図の操作画面は英語です。メインレポートの左端の **Prediction** 列に一次判定を表示し、判定と遺伝子名の検索を組み合わせて絞り込めます。品質・支持条件を満たし、近縁ヒットが `--min-close-species` 以上の遺伝子では、正のORFスコアが `--threshold` 以上なら **HGT**、ORFスコアが0以下で近縁側の最高ビットスコアが遠縁側を上回る場合は **Orthologous** とします。**Orthologous** は垂直遺伝と整合するヒット分布を表します。判定はORF単位で、領域の移動平均や枝長図の強調点とは別の値です。`orf_scores.tsv` では `inheritance_call` として確認できます。
 

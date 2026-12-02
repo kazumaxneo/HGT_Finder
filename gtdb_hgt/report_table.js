@@ -115,6 +115,7 @@
   const {rows, page_size: defaultPageSize} = JSON.parse(el('data').textContent);
   const indexed = rows.map(row => ({...row, key: normalize([row.id, ...row.cells].join(' '))}));
   const body = root.querySelector('tbody');
+  const tableId = root.querySelector('table').id;
   const columnCount = root.querySelector('thead tr').cells.length;
   const sortButtons = [...root.querySelectorAll('[data-sort-column]')];
   const filterControls = [...root.querySelectorAll('[data-filter-column]')];
@@ -197,6 +198,10 @@
     if (clear) clear.disabled = !active;
     matches = matchingRows(indexed, el('search').value, tests);
     if (sortColumn !== null) matches = sortedRows(matches, sortColumn, descending);
+    // Share the filtered gene IDs, e.g. with the enrichment panel.
+    const detail = {table: tableId, ids: matches.map(row => row.id)};
+    (window.reportTableMatches ??= {})[tableId] = detail.ids;
+    document.dispatchEvent(new CustomEvent('report-table-filter', {detail}));
     render(1);
   }
   el('search').oninput = filter;

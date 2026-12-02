@@ -26,6 +26,18 @@ def hgt_rbh_note(flags):
     return " · ".join(HGT_RBH_NOTES[flag] for flag in (flags or "").split(";") if flag in HGT_RBH_NOTES)
 
 
+def call_title(prediction):
+    """Banner for plot and tree pages: (kind, title, detail) from a prediction label."""
+    label = prediction or "Unknown"
+    match = re.search(r"\(([^)]*)\)\s*$", label)
+    detail = match.group(1) if match else ""
+    if label.startswith("HGT"):
+        return "hgt", "HGT candidate", detail
+    if label.startswith("Orthologous"):
+        return "ortholog", "Ortholog candidate", detail
+    return "unknown", "Unknown (unresolved)", ""
+
+
 def prediction_label(call, hgt_support="", flags=""):
     if call == "hgt_candidate" and hgt_support == "limited":
         return "HGT (limited support)"

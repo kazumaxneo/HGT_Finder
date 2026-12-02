@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from . import __version__
 from .branch_distances import has_plot_input, parse_focal_points, plot_branch_distances
 from .composition import composition_tracks
+from .enrichment import load_functional, run_emapper
 from .gene_context import gene_context
 from .core import (DISTAL_SCORE_METHODS, ORTHOLOGOUS_FALLBACK_MIN_IDENTITY, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS,
                    apply_close_rbh_orthology, apply_top_rbh_hgt, collect_hits, inheritance_call,
@@ -116,7 +117,20 @@ def add_analysis(p):
     p.add_argument("--distribution-rank", choices=DISPLAY_RANKS, default="genus")
     p.add_argument("--distribution-max-taxa", type=int, default=12)
     add_phylogeny_options(p)
+    add_functional_options(p)
 
+
+def add_functional_options(p):
+    f = p.add_argument_group("functional annotation and enrichment")
+    source = f.add_mutually_exclusive_group()
+    source.add_argument("--eggnog-annotations", type=Path,
+                        help="eggNOG-mapper .emapper.annotations for the query ORFs; adds an enrichment panel")
+    source.add_argument("--eggnog-data-dir", type=Path,
+                        help="Run eggNOG-mapper (DIAMOND mode) on the query proteins with this database directory")
+    f.add_argument("--emapper", default="emapper.py", help="eggNOG-mapper executable")
+    f.add_argument("--go-obo", type=Path, help="GO OBO file (go-basic.obo) to name GO terms and split namespaces")
+    f.add_argument("--term-names", type=Path, action="append",
+                   help="TSV of term ID and name, e.g. KEGG REST list/pathway or list/module; repeatable")
 
 def add_search(p):
     p.add_argument("--diamond", default="diamond")
@@ -444,6 +458,21 @@ def analyze(a, folder: Path):
         manifest["mobile_annotations"] = mobile
     if context_summary:
         manifest["gene_context"] = context_summary
+    functional = None
+    annotations_path = a.eggnog_annotations
+    if a.eggnog_data_dir:
+        if not a.query_faa or not a.query_faa.is_file():
+            raise ValueError("--eggnog-data-dir needs the query protein FASTA (--query-faa)")
+        annotations_path = run_emapper(a.query_faa, folder / "eggnog", a.eggnog_data_dir,
+                                       threads=a.threads, executable=a.emapper)
+    if annotations_path:
+        functional = load_functional(annotations_path, a.go_obo, a.term_names)
+        manifest["functional_annotation"] = dict(
+            source=functional["source"], annotations=str(Path(annotations_path).resolve()),
+            annotated_orfs=sum(r["orf_id"] in functional["annotations"] for r in scored),
+            go_obo=str(a.go_obo.resolve()) if a.go_obo else None,
+            term_names=[str(p.resolve()) for p in a.term_names or ()],
+            test="one-sided Fisher exact test per term against genes annotated in the same database; Benjamini-Hochberg FDR")
     if rbh_stats is not None:
         manifest["rbh"] = {**rbh_stats, "query_faa": str(a.query_faa.resolve()),
                            "reference_faa": str(a.reference_faa.resolve())}
@@ -486,7 +515,7 @@ def analyze(a, folder: Path):
         manifest["composition"] = dict(query_dna=str(dna_source.resolve()), query_dna_sha256=digest(dna_source),
                                        window_sizes_bp=composition["sizes"], contigs=list(composition["contigs"]))
     dump_json(folder / "run.json", manifest)
-    write_report(folder / "report.html", scored, regions, manifest, composition=composition)
+    write_report(folder / "report.html", scored, regions, manifest, composition=composition, functional=functional)
     for warning in warnings:
         print("WARNING: " + warning, file=sys.stderr)
     print(json.dumps(manifest["counts"], ensure_ascii=False))

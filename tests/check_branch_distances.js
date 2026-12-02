@@ -67,3 +67,10 @@ assert.equal(colorFor(familySvg, 'A'), ungrouped.groups.values().next().value.co
 assert.notEqual(colorFor(genusSvg, 'A'), colorFor(familySvg, 'A'));
 assert.ok(genusSvg.includes('stroke="#627783"'));
 assert.match(familySvg, /class="reference">B · Highlighted reference/);
+
+const {callTitle} = require('../gtdb_hgt/branch_distances.js');
+assert.deepEqual(callTitle('HGT'), {kind: 'hgt', title: 'HGT candidate', detail: ''});
+assert.deepEqual(callTitle('HGT (limited support)'), {kind: 'hgt', title: 'HGT candidate', detail: 'limited support'});
+assert.deepEqual(callTitle('Orthologous (low coverage, narrow margin)'),
+                 {kind: 'ortholog', title: 'Ortholog candidate', detail: 'low coverage, narrow margin'});
+assert.deepEqual(callTitle(''), {kind: 'unknown', title: 'Unknown (unresolved)', detail: ''});

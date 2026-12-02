@@ -154,7 +154,16 @@
     return [fields.join('\t'), ...rows].join('\n') + '\n';
   }
 
-  if (typeof module !== 'undefined') module.exports = {fitDistances, modelFor, svgFor, pointsTsv};
+  // Page banner for the gene's prediction, e.g. "HGT (limited support)" → HGT candidate · limited support.
+  function callTitle(prediction) {
+    const label = prediction || 'Unknown';
+    const detail = (label.match(/\(([^)]*)\)\s*$/) || [])[1] || '';
+    if (label.startsWith('HGT')) return {kind: 'hgt', title: 'HGT candidate', detail};
+    if (label.startsWith('Orthologous')) return {kind: 'ortholog', title: 'Ortholog candidate', detail};
+    return {kind: 'unknown', title: 'Unknown (unresolved)', detail: ''};
+  }
+
+  if (typeof module !== 'undefined') module.exports = {fitDistances, modelFor, svgFor, pointsTsv, callTitle};
   if (typeof document === 'undefined') return;
 
   const el = id => document.getElementById(id);
@@ -185,6 +194,17 @@
     const item = entry();
     const coverage = item.coverage_fallback ? ' · 50% RBH fallback' : '';
     el('prediction').textContent = `Prediction · ${item.prediction || 'Unknown'}${coverage}`;
+    const call = callTitle(item.prediction);
+    const banner = el('call-banner');
+    banner.dataset.call = call.kind;
+    banner.replaceChildren(call.title);
+    if (call.detail) {
+      const small = document.createElement('small');
+      small.textContent = call.detail;
+      banner.append(small);
+    }
+    banner.hidden = false;
+    document.title = `${call.title} · ${item.gene || item.orf_id} (${item.orf_id}) · HGT_Finder`;
     const hgtNotes = el('hgt-notes');
     hgtNotes.textContent = item.hgt_note || '';
     hgtNotes.hidden = !item.hgt_note;
