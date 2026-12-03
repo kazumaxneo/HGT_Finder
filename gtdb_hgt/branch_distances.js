@@ -80,9 +80,13 @@
     const x = value => left + value / model.upper * (right - left);
     const y = value => bottom - (value - low) / (high - low) * (bottom - top);
     const visible = new Set(model.points.map(p => p.key));
+    const scored = model.points.filter(p => !p.isQuery && Number.isFinite(p.bitscore));
+    const highestBitScore = scored.reduce((highest, p) => Math.max(highest, p.bitscore), -Infinity);
+    const topKeys = new Set(scored.filter(p => p.bitscore === highestBitScore).map(p => p.key));
     const legend = [...model.groups.values()].filter(g => visible.has(g.key) && !model.entry.query_only)
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)).slice(0, 12);
-    if (focal && !legend.some(g => g.key === focal.key)) legend[11] = model.groups.get(focal.key);
+      .sort((a, b) => Number(b.key === focal?.key) - Number(a.key === focal?.key) ||
+        Number(topKeys.has(b.key)) - Number(topKeys.has(a.key)) || b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 12);
     const height = 555 + Math.ceil(legend.length / 4) * 22;
     const name = model.entry.gene || model.entry.product || model.entry.orf_id;
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Host-tree distance versus ${escape(yLabels[model.metric])}"><rect width="100%" height="100%" fill="white"/><style>text{font-family:system-ui,sans-serif;fill:#192c37}text.note{fill:#47616d}</style>
@@ -129,7 +133,8 @@
     const points = [...model.points].sort((a, b) => Number(a.isFocus)-Number(b.isFocus));
     points.forEach((p, i) => {
       const mark = p.isFocus ? `${focusLabel(model.entry, p.tip)} · ` : '';
-      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · Host ${fmt(p.host)} · ${yLabels[model.metric]} ${fmt(p.shown)}`;
+      const best = !p.isQuery && p.bitscore === highestBitScore ? ` · Top bit score ${fmt(p.bitscore)}` : '';
+      const tipInfo = `${mark}${p.genome} · ${p.taxonomy.filter(Boolean).join(';')} · Host ${fmt(p.host)} · ${yLabels[model.metric]} ${fmt(p.shown)}${best}`;
       const fill = p.isQuery ? 'white' : model.groups.get(p.key).color;
       const center = `cx="${x(p.host)}" cy="${y(p.shown)}"`;
       if (p.isFocus) svg += `<circle ${center} r="9.5" fill="white" stroke="#a64431" stroke-width="2.4" pointer-events="none"/>`;
@@ -138,10 +143,11 @@
     legend.forEach((g,i) => {
       const lx = left + (i % 4) * 218, ly = 554 + Math.floor(i/4)*22;
       const label = g.label.length > 24 ? g.label.slice(0, 23) + '…' : g.label;
-      svg += `<circle cx="${lx}" cy="${ly-5}" r="4" fill="${g.color}"/><text x="${lx+12}" y="${ly}" font-size="12">${escape(label)}<title>${escape(g.key)}</title></text>`;
+      const top = topKeys.has(g.key) ? ' font-weight="650"' : '';
+      svg += `<circle cx="${lx}" cy="${ly-5}" r="4" fill="${g.color}"/><text x="${lx+12}" y="${ly}" font-size="12"${top}>${escape(label)}<title>${escape(g.key)}</title></text>`;
     });
     if (!points.length) svg += `<text x="${(left+right)/2}" y="${(top+bottom)/2}" text-anchor="middle">No points to display</text>`;
-    return {svg: svg + '</svg>', points};
+    return {svg: svg + '</svg>', points, hasBitScores: topKeys.size > 0};
   }
 
   function pointsTsv(points, metric = 'gene') {
@@ -280,6 +286,7 @@
     shown = svgFor(model);
     el('fit').disabled = !model.fit;
     el('plot').innerHTML = shown.svg;
+    el('legend-key').hidden = !shown.hasBitScores;
     const info = model.fit ? `${model.fit.count} used for fit · Slope ${fmt(model.fit.slope)}` : 'The fit needs at least three references with positive host distances.';
     const references = model.entry.points.filter(p => p.tip !== model.entry.query);
     const withoutIdentity = model.metric === 'blastp' ? references.filter(p => blastpDistance(p, model.entry.query) === null).length : 0;

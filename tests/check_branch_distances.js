@@ -28,6 +28,18 @@ assert.equal(ungrouped.groups.size, 1);
 assert.match(svgFor(ungrouped).svg, /stroke-dasharray="6 4"/);
 assert.doesNotMatch(svgFor(modelFor(entry, 'genus', ranks, 'A', 'ratio', '*', 0, false)).svg, /NaN|Infinity/);
 
+const manyTaxa = {...entry, points: [entry.points[0], ...Array.from({length: 13}, (_, i) => ({
+    ...entry.points[1], tip: `R${i}`, host: .01 * (i + 1), bitscore: i === 12 ? 200 : 150,
+    taxonomy: [...entry.points[1].taxonomy.slice(0, 5), `g__Taxon ${String(i).padStart(2, '0')}`, `s__R${i}`],
+}))]};
+const crowded = svgFor(modelFor(manyTaxa, 'genus', ranks, 'R11', 'gene', '*', 0, true));
+assert.match(crowded.svg, /font-weight="650">Taxon 12<title>/);
+assert.match(crowded.svg, /font-size="12">Taxon 11<title>/);
+assert.match(crowded.svg, /Top bit score 200/);
+assert.equal(crowded.svg.match(/>Taxon \d+<title>/g).length, 12);
+const zoomed = svgFor(modelFor(manyTaxa, 'genus', ranks, 'R11', 'gene', '*', .12, true));
+assert.doesNotMatch(zoomed.svg, /Taxon 12/);
+
 const identities = {A: 96.5, B: 90, C: 85, D: 80};
 const withIdentity = {...entry, points: entry.points.map(p => ({...p, pident: identities[p.tip]}))};
 const blastp = modelFor(withIdentity, 'genus', ranks, 'A', 'blastp', '*', 0, true);

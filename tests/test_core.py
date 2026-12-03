@@ -136,7 +136,7 @@ class ScoringTests(unittest.TestCase):
             with self.subTest(group=group):
                 row = dict(inheritance_call="unresolved", hgt_support="", top_hit_group=group,
                            top_distal_taxon_species=1, flags="rbh_50pct_fallback", orf_score=None)
-                apply_top_rbh_hgt(row)
+                apply_top_rbh_hgt(row, ())
                 self.assertEqual(row["inheritance_call"], label)
                 self.assertIsNone(row["orf_score"])
                 if note:
@@ -156,9 +156,34 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual(rows[0]["top_hit_group"], "tied")
             self.assertEqual(rows[0]["top_distal_taxon_species"], 1)
             row = dict(rows[0], inheritance_call=inheritance_call(rows[0], .5, 3))
-            apply_top_rbh_hgt(row)
+            apply_top_rbh_hgt(row, best["q1"].values())
             self.assertEqual(row["hgt_support"], "limited")
             self.assertIn("hgt_cross_group_top_tie", row["flags"].split(";"))
+
+    def test_short_protein_stays_unknown_when_top_genera_are_near_identical(self):
+        hits = [dict(tax=tax(f"Genus{i}", "a"), bitscore=90, pident=98, qcov=1, scov=.95)
+                for i in range(12)]
+        hits.extend(dict(hit, tax=tax(f"Distant{i}", "a"), bitscore=50, pident=60)
+                    for i, hit in enumerate(hits[:6]))
+        base = dict(inheritance_call="unresolved", hgt_support="", top_hit_group="tied",
+                    top_distal_taxon_species=3, flags="", protein_length=45)
+        row = dict(base)
+        apply_top_rbh_hgt(row, hits)
+        self.assertEqual(row["inheritance_call"], "unresolved")
+        self.assertFalse(row["hgt_support"])
+        self.assertEqual(row["flags"], "broadly_conserved_short_rbh")
+
+        # Three failed alignments at the cutoff count against the 80% requirement.
+        contested = [dict(hit, scov=.89) if i in (9, 10, 11) else hit for i, hit in enumerate(hits)]
+        examples = [(base, contested), (base, hits[:4] * 3), (dict(base, protein_length=81), hits)]
+        for source, references in examples:
+            row = dict(source)
+            apply_top_rbh_hgt(row, references)
+            self.assertEqual((row["inheritance_call"], row["hgt_support"]), ("hgt_candidate", "limited"))
+
+        row = dict(base, inheritance_call="hgt_candidate")
+        apply_top_rbh_hgt(row, hits)
+        self.assertEqual((row["inheritance_call"], row["flags"]), ("hgt_candidate", ""))
 
     def test_fallback_only_retries_orfs_with_no_primary_rbh(self):
         with tempfile.TemporaryDirectory() as directory:

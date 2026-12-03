@@ -18,6 +18,7 @@ from .composition import composition_tracks
 from .enrichment import load_functional, run_emapper
 from .gene_context import gene_context
 from .core import (DISTAL_SCORE_METHODS, ORTHOLOGOUS_FALLBACK_MIN_IDENTITY, ORTHOLOGOUS_MARGIN, SCORE_DEFINITIONS,
+                   SHORT_RBH_CONSERVATION,
                    apply_close_rbh_orthology, apply_top_rbh_hgt, collect_hits, inheritance_call,
                    score_definition, score_genes, self_scores, smooth_and_regions)
 from .gene_phylogenies import infer_gene_phylogenies
@@ -402,13 +403,15 @@ def analyze(a, folder: Path):
             coverage_fallback = row["orf_id"] in fallback_orfs
             if coverage_fallback:
                 row["flags"] = ";".join(filter(None, (row["flags"], "rbh_50pct_fallback")))
-            if a.hit_mode == "rbh":
-                if row["inheritance_call"] == "unresolved" and row["top_hit_group"] == "close":
-                    hits = best.get(row["orf_id"], {}).values()
-                    close = [hit for hit in hits if hit["group"] == "close"]
-                    best_distal = max((hit["bitscore"] for hit in hits if hit["group"] == "distal"), default=None)
-                    apply_close_rbh_orthology(row, close, best_distal, coverage_fallback=coverage_fallback)
-                apply_top_rbh_hgt(row)
+            if a.hit_mode != "rbh" or row["inheritance_call"] != "unresolved" or not row["top_hit_group"]:
+                continue
+            hits = best.get(row["orf_id"], {}).values()
+            if row["top_hit_group"] == "close":
+                close = [hit for hit in hits if hit["group"] == "close"]
+                best_distal = max((hit["bitscore"] for hit in hits if hit["group"] == "distal"), default=None)
+                apply_close_rbh_orthology(row, close, best_distal, coverage_fallback=coverage_fallback)
+            else:
+                apply_top_rbh_hgt(row, hits)
         assignments = assign_orfs_by_rank(genes, best, query_tax, DISPLAY_RANKS,
                                          a.sankey_min_species, a.sankey_margin, a.sankey_method) if a.sankey else None
     finally:
@@ -437,6 +440,7 @@ def analyze(a, folder: Path):
     if a.hit_mode == "rbh":
         parameters["rbh_coverage_fallback"] = a.rbh_coverage_fallback
         parameters["hgt_top_rbh"] = True
+        parameters["short_rbh_conservation"] = SHORT_RBH_CONSERVATION
         parameters["orthology_narrow_margin_rbh"] = True
         if a.rbh_coverage_fallback:
             parameters["orthologous_fallback_min_identity"] = ORTHOLOGOUS_FALLBACK_MIN_IDENTITY

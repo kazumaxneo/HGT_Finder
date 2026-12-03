@@ -117,6 +117,8 @@ SCORE_DEFINITIONS = {
 DISTAL_SCORE_METHODS = ("top-hit", "median")
 ORTHOLOGOUS_MARGIN = 0.02
 ORTHOLOGOUS_FALLBACK_MIN_IDENTITY = 80.0
+SHORT_RBH_CONSERVATION = dict(max_length_aa=80, min_identity=97.0, min_coverage=0.9,
+                              top_genera=10, min_conserved_genera=5, min_conserved_fraction=0.8)
 
 
 def score_definition(score_method, distal_score_method):
@@ -373,10 +375,34 @@ def apply_close_rbh_orthology(row, close_hits, best_distal, *, coverage_fallback
                    flags=";".join(filter(None, flags)))
 
 
-def apply_top_rbh_hgt(row):
+def broadly_conserved_short_rbh(protein_length, hits):
+    """Check whether the strongest genus representatives can distinguish lineages."""
+    rule = SHORT_RBH_CONSERVATION
+    if not 0 < protein_length <= rule["max_length_aa"]:
+        return False
+    by_genus = defaultdict(list)
+    for hit in hits:
+        genus = tax_key(hit["tax"], "genus")
+        if genus:
+            by_genus[genus].append(hit)
+    if len(by_genus) < rule["min_conserved_genera"]:
+        return False
+    representatives = sorted((best_bit_hit(group) for group in by_genus.values()),
+                             key=lambda hit: hit["bitscore"], reverse=True)
+    cutoff = representatives[min(len(representatives), rule["top_genera"]) - 1]["bitscore"]
+    top = [hit for hit in representatives if hit["bitscore"] >= cutoff]
+    near = sum(hit["pident"] >= rule["min_identity"] and
+               min(hit["qcov"], hit["scov"]) >= rule["min_coverage"] for hit in top)
+    return near >= rule["min_conserved_genera"] and near / len(top) >= rule["min_conserved_fraction"]
+
+
+def apply_top_rbh_hgt(row, hits):
     """Call limited-support HGT from an outside top or co-top among retained RBHs."""
     top_group = row["top_hit_group"]
     if row["inheritance_call"] != "unresolved" or top_group not in ("distal", "tied"):
+        return
+    if broadly_conserved_short_rbh(int(row.get("protein_length") or 0), hits):
+        row["flags"] = ";".join(filter(None, (row["flags"], "broadly_conserved_short_rbh")))
         return
     flags = [row["flags"], "hgt_cross_group_top_tie" if top_group == "tied" else "hgt_outside_top_rbh"]
     if row["top_distal_taxon_species"] == 1:

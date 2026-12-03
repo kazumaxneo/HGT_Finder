@@ -235,6 +235,16 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
             "The Flags column identifies cross-group ties, single-species support in the top outside taxon, "
             "and low-coverage searches. This label appears under the HGT filter and is a candidate for review.</p>"
         )
+        short_rbh = parameters.get("short_rbh_conservation")
+        if short_rbh:
+            limited_criteria += (
+                f'<p>Proteins of {short_rbh["max_length_aa"]} amino acids or fewer stay <strong>Unknown</strong> '
+                f'if near-identical best hits represent at least {short_rbh["min_conserved_genera"]} genera '
+                f'and {short_rbh["min_conserved_fraction"]:.0%} of the top {short_rbh["top_genera"]} genera. '
+                'The comparison includes bit-score ties at the cutoff and uses one best hit per genus. '
+                f'Near-identical hits have at least {short_rbh["min_identity"]:g}% amino-acid identity '
+                f'and cover at least {short_rbh["min_coverage"]:.0%} of both proteins.</p>'
+            )
     elif minimum_normalized is not None:
         limited_criteria = (
             "<p><strong>HGT (limited support)</strong> marks lower-confidence candidates when close or distal "
