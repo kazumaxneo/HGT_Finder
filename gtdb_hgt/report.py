@@ -46,11 +46,11 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
     adaptive = parameters.get("score_method") == "adaptive"
     distal_top_hit = parameters.get("distal_score") == "top-hit"
     scored_species_fields = {}
-    fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
-              "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
+    fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score",
+              "close_hit_species", "donor_species", "donor_label",
               "top_hit_pident", "top_hit_qcov", "top_hit_scov", "quality_status"]
-    headings = ["Prediction", "ORF ID", "Gene", "Annotation", "Contig", "Start", "End", "ORF score", "Moving average",
-                "ORFs in window", "Close hit species", "Candidate taxon species", "Candidate taxon",
+    headings = ["Prediction", "ORF ID", "Gene", "Annotation", "Contig", "Start", "End", "ORF score",
+                "Close hit species", "Candidate taxon species", "Candidate taxon",
                 "Top hit identity (%)", "Query coverage", "Subject coverage", "Quality status"]
     rows = []
     distances = manifest.get("branch_distances", {})
@@ -64,17 +64,20 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
             tree_status = {row["orf_id"]: row.get("status", "") for row in csv.DictReader(handle, delimiter="\t")}
     distributions = manifest.get("hit_distributions", {})
     distributed_orfs = set(distributions.get("orf_ids", []))
+    close_index = fields.index("close_hit_species")
     if adaptive:
-        fields[9] = "close_scored_species"
-        headings[10] = "Close used / valid"
+        fields[close_index] = "close_scored_species"
+        headings[close_index + 1] = ("Same-genus species used" if parameters["close_rank"] == "genus"
+                                     else "Close-group species used")
         scored_species_fields["close_scored_species"] = "close_hit_species"
     else:
-        del fields[9]
-        del headings[10]
+        del fields[close_index]
+        del headings[close_index + 1]
     if adaptive or distal_top_hit:
         index = fields.index("donor_species")
         fields[index] = "donor_scored_species"
-        headings[index + 1] = "Distal used / valid"
+        headings[index + 1] = ("Species used from candidate genus" if parameters["donor_rank"] == "genus"
+                               else "Species used from candidate taxon")
         scored_species_fields["donor_scored_species"] = "donor_species"
     threshold = parameters["threshold"]
     min_close = parameters.get("min_close_species", 3)
@@ -149,8 +152,8 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
             display = "NA" if v is None else f"{v:.3f}" if isinstance(v, float) else str(v)
             if f in scored_species_fields:
                 valid = r.get(scored_species_fields[f])
-                if valid is not None:
-                    display = str(valid) if v is None else f"{display} / {valid}"
+                if valid is not None and v is not None:
+                    display = f"{display} of {valid} species"
             values.append(display)
         links = []
         encoded_orf = quote(orf, safe="")
@@ -217,18 +220,17 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
         median_criteria = (
             "<p>The close group is scored by the median of its top k "
             "self-normalized bit scores, with k = max(2, min(⌈N / 2⌉, max(5, ⌈√N⌉))) for N ≥ 2 valid species hits.</p>"
-            "<p>Close used / valid gives k / N for the close group.</p>"
         )
         if not distal_top_hit:
             median_criteria += "<p>The same median rule is applied to each supported distal taxon.</p>"
     if distal_top_hit:
         min_donor = max(2 if adaptive else 1, parameters.get("min_donor_species", 2))
         median_criteria += (
-            f"<p>Each distal taxon with at least {min_donor} valid reference species is scored by its highest self-normalized bit score. "
-            "Distal used / valid shows the one scored hit and the number of valid species in the selected taxon.</p>"
+            f"<p>Each distal taxon with at least {min_donor} valid reference species is scored by its highest self-normalized bit score.</p>"
         )
-    elif adaptive:
-        median_criteria += "<p>Distal used / valid gives k / N for the selected candidate taxon.</p>"
+    if scored_species_fields:
+        median_criteria += ("<p>A value of “2 of 3 species” means two of the three species with retained hits "
+                            "contributed to the score.</p>")
     limited_criteria = ""
     minimum_normalized = parameters.get("limited_hgt_min_normalized")
     if parameters.get("hgt_top_rbh"):
