@@ -48,10 +48,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
     scored_species_fields = {}
     fields = ["orf_id", "gene", "product", "contig", "start", "end", "orf_score", "window_score",
               "window_valid_orfs", "close_hit_species", "donor_species", "donor_label",
-              "window_donor_agreement", "top_hit_pident", "top_hit_qcov", "top_hit_scov", "top_hit_quality", "quality_status", "flags"]
+              "top_hit_pident", "top_hit_qcov", "top_hit_scov", "quality_status"]
     headings = ["Prediction", "ORF ID", "Gene", "Annotation", "Contig", "Start", "End", "ORF score", "Moving average",
                 "ORFs in window", "Close hit species", "Candidate taxon species", "Candidate taxon",
-                "Taxon agreement", "Top hit identity (%)", "Query coverage", "Subject coverage", "Hit quality", "Quality status", "Flags"]
+                "Top hit identity (%)", "Query coverage", "Subject coverage", "Quality status"]
     rows = []
     distances = manifest.get("branch_distances", {})
     plotted_orfs = set(distances.get("orf_ids", []))
@@ -82,7 +82,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
     normalized = any("close_normalized_bitscore" in r for r in scores)
     mobile = manifest.get("mobile_annotations")
     if normalized:
+        fields.append("normalized_bitscores")
         headings.append("Normalized bit score (close / distal)")
+    fields.append("flags")
+    headings.append("Flags")
     mobile_fields = ("is_transposon", "phage") if mobile else ()
     if mobile:
         fields[3:3] = mobile_fields
@@ -118,6 +121,10 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
         values = []
         orf = r["orf_id"]
         for f in fields:
+            if f == "normalized_bitscores":
+                bits = (r.get("close_normalized_bitscore"), r.get("donor_normalized_bitscore"))
+                values.append(" / ".join("NA" if value is None else f"{float(value):.3f}" for value in bits))
+                continue
             if f in context_styles:
                 values.append(format_context(context[orf][f], context_styles[f]))
                 continue
@@ -161,9 +168,6 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
         limited_count += grade == "hgt_candidate" and r.get("hgt_support") == "limited"
         if orf in tree_pages and orf in plotted_orfs:
             links.append(["Gene tree", href + "?orf=" + encoded_orf + "#inline-tree"])
-        if normalized:
-            bits = [r.get(key) for key in ("close_normalized_bitscore", "donor_normalized_bitscore")]
-            values.append(" / ".join("NA" if value is None else f"{float(value):.3f}" for value in bits))
         sort_values = {i + 1: r[f] for i, f in enumerate(fields)
                        if isinstance(r.get(f), (int, float)) and f not in scored_species_fields}
         sort_values.update({i + 1: context[orf][f] for i, f in enumerate(fields)
@@ -178,7 +182,7 @@ def write_report(path: Path, scores, regions, manifest, *, composition=None, fun
     extra_sorts = ((("Normalized bit score, close", "close_normalized_bitscore"),
                     ("Normalized bit score, distal", "donor_normalized_bitscore")) if normalized else ())
     gene_table = paginated_table("genes", headings, rows, classifications=INHERITANCE_LABELS,
-                                 multi_value={headings.index("Flags"): "; "}, extra_sorts=extra_sorts)
+                                 multi_value={len(headings) - 1: "; "}, extra_sorts=extra_sorts)
     hit_criteria = ""
     if parameters.get("hit_mode") == "rbh":
         query_cover = parameters["min_query_cover"]
@@ -342,6 +346,12 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}main{max-width:1450px;margin:auto;padding:24px}h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
 <style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
 .report-table td:nth-child(3){white-space:nowrap}
+#genes thead tr:first-child th{white-space:normal}
+#genes :is(th,td):last-child{width:62em;min-width:62em;overflow-wrap:anywhere}
+#genes .column-filters th:last-child select{max-width:100%}
+@media (min-width:1500px){
+  main > .report-table{--wide-table-width:min(2900px,calc(100vw - 48px));width:var(--wide-table-width);margin-inline:calc((100% - var(--wide-table-width)) / 2)}
+}
 .inheritance-criteria{color:#47616d}.inheritance-criteria summary{cursor:pointer;width:max-content}
 .genome-track{position:relative}.genome-track canvas{height:154px;box-sizing:border-box}.genome-track[data-genome-track=score] canvas{height:210px}
 .track-cursor{position:absolute;top:1px;bottom:28px;width:1px;background:#8298a8;pointer-events:none}.track-legend{margin:.3rem 0 1.1rem;color:#496573}
