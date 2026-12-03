@@ -298,8 +298,6 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
     region_rows = ''.join('<tr>' + ''.join('<td>' + html.escape(str(r.get(k, ""))) + '</td>' for k in
                           ("region_id", "contig", "start", "end", "n_orfs", "mean_window_score", "donor_taxon")) + '</tr>' for r in regions)
     options = ''.join('<option>' + html.escape(c) + '</option>' for c in sorted({r["contig"] for r in scores}))
-    counts = manifest["counts"]
-    label = html.escape(manifest.get("database_label", "Unspecified reference database"))
     version = html.escape(str(manifest.get("version", __version__)))
     resource_links = []
     if manifest.get("sankey"):
@@ -318,7 +316,6 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
     if resource_links:
         resources = '<p>' + ' · '.join(f'<a href="{html.escape(href, quote=True)}">{text}</a>'
                                       for href, text in resource_links) + '</p>'
-    plot_count = f'<div><b>{len(plotted_orfs):,}</b>ORFs with distance plots</div>' if distances else ''
     summary = ""
     comparison = manifest.get("score_comparison")
     if comparison:
@@ -339,13 +336,12 @@ overall hit is close. These sparse-distal comparisons are excluded from HGT regi
             f'{mobile["genes_with_phage_evidence"]:,} genes have phage evidence. Region membership indicates genomic '
             f'context. The HGT score uses similarity evidence independently of these annotations.</p></details>'
         )
-    evalue_cutoff = f' | Search E-value cutoff · {parameters["evalue"]:g}' if "evalue" in parameters else ""
     genome_view = genome_tracks_html(options, compact, regions, manifest["parameters"], composition, bool(chart_exclusions))
     enrichment = enrichment_panel(functional, scores, grades, predictions, threshold) if functional else ""
     page = '''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HGT_Finder local report</title>
 <style>body{font:14px/1.6 system-ui;margin:0;color:#173140;background:#f7fafc}
 main{max-width:2900px;margin:auto;padding:24px}
-h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;background:#fff4db;border-left:4px solid #d39c23;margin:16px 0}.cards{display:flex;gap:18px;flex-wrap:wrap}.cards div{background:white;border:1px solid #d5e1e8;padding:12px 18px;border-radius:8px}.cards b{display:block;font-size:24px}.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
+.controls{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}input,select,button{padding:6px;font:inherit}canvas{display:block;width:100%;height:280px;background:white;border:1px solid #ccd9e1}table{border-collapse:collapse;width:100%;font-size:12px;background:white;color:black}td,th{border:1px solid black;padding:6px;text-align:left}th{position:sticky;top:0;background:white}.scroll{max-height:530px;overflow:auto}a{color:#14628f}.legend{color:#4b6271}#hover{min-height:50px;padding:8px;background:#eef4f7;white-space:pre-wrap}</style>
 <style>''' + TABLE_STYLE + '''.report-table td,.report-table th{border:0;border-bottom:1px solid #d5e1e8}.report-table td:nth-child(4){min-width:14em}
 .report-table td:nth-child(3){white-space:nowrap}
 #genes thead tr:first-child th{white-space:normal}
@@ -358,11 +354,7 @@ h1{margin-bottom:4px}header p{margin-top:0;color:#496573}.notice{padding:14px;ba
 .report-table .gene-zoom{padding:0;border:0;background:transparent;color:#14628f;font:inherit;text-decoration:underline;cursor:pointer}
 ''' + ENRICHMENT_STYLE + '''
 </style>
-<main><header><h1>HGT_Finder · ''' + version + '''</h1><p>ORF similarity screening and candidate regions</p></header>
-<div class="notice">Scores and predictions summarize similarity evidence. Candidate taxa identify reference matches. Evaluating transfer, donor identity, or gene absence requires additional evidence.</div>
-<p><strong>Reference database</strong> · ''' + label + '''</p>
-<div class="cards"><div><b>''' + f'{counts["orfs"]:,}' + '''</b>ORFs screened</div><div><b>''' + f'{counts["window_eligible_orfs"]:,}' + '''</b>ORFs eligible for window scoring</div><div><b>''' + f'{len(regions):,}' + '''</b>Candidate regions</div>''' + plot_count + '''</div>
-<p>Close rank · ''' + html.escape(parameters["close_rank"]) + ''' | Candidate taxon rank · ''' + html.escape(parameters["donor_rank"]) + ''' | Window · ''' + str(parameters["window"]) + ''' ORFs | Score threshold · ''' + str(threshold) + evalue_cutoff + '''</p>
+<main><header><h1>HGT_Finder · ''' + version + '''</h1></header>
 ''' + summary + resources + '''
 <h2 id="gene-list">Genes</h2><p>Select an ORF ID or gene name to zoom the genome view below to the gene and 1 kb on either side; the page stays on the table. Use Sort by or a column heading to sort.</p>''' + criteria + mobile_note + gene_table + enrichment + genome_view + '''
 <h2>Candidate regions</h2><p>Region boundaries span ORFs selected by the moving-average threshold.</p><div class="scroll"><table><tr><th>Region</th><th>Contig</th><th>Start</th><th>End</th><th>ORFs</th><th>Mean window score</th><th>Candidate taxon</th></tr>''' + region_rows + '''</table></div>
